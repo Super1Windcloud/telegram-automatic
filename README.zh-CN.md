@@ -95,6 +95,17 @@ Markdown 按归档追加顺序展示批次，批次之间加分割线，并标�
 
 转换完全离线，不重新采集、不调用 Telegram、OCR 或模型，也不做体重筛选。
 
+## JSON 图文转换为 HTML
+
+```powershell
+npm run json-to-html
+npm run json-to-html -- --input weight-scan/folder-content.json --output weight-scan/archive.html --include-text-only
+```
+
+默认生成 `weight-scan/folder-content.html`，可用浏览器直接打开。移动页面时请一并保留同目录的 `folder-content.assets/`。页面采用单栏时间线，显示采集批次与发布日期，点击缩略图可查看原图。默认只显示带图内容、批次内按发布日期正序排列，时区为 `Asia/Shanghai`，缩略图宽 96 像素。
+
+命令行参数与 Markdown 转换一致，路径、宽度、过滤、时区和排序可在 `.env` 中通过 `TELEGRAM_HTML_*` 配置，示例见 `.env.example`。
+
 ## 验证
 
 ```powershell

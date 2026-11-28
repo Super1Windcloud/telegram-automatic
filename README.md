@@ -76,6 +76,7 @@ npm run purge-deleted-users
 npm run scan -- --dry-run
 npm run message-stats
 npm run json-to-markdown
+npm run json-to-html
 npm run run
 ```
 
@@ -95,6 +96,7 @@ Command summary:
 - `scan`: collect and deduplicate folder content, export JSON, then stop; `scan-folder-weight` is a compatibility alias
 - `message-stats`: report the total history message count and individual channel counts for `TELEGRAM_SCAN_FOLDER`
 - `json-to-markdown`: convert exported JSON text and images to Markdown locally, rendering extracted image files with publication dates and without source links
+- `json-to-html`: convert the same archive to a browser-ready HTML timeline
 - `run`: execute the full workflow; skips reclassification if a classified file already exists
 
 `npm run sync-folders` is kept as an alias for `npm run run`.
@@ -199,6 +201,17 @@ An incomplete source export is labelled as such in the Markdown. Input must cont
 ```powershell
 npm run test:markdown
 ```
+
+## JSON content to HTML
+
+```powershell
+npm run json-to-html
+npm run json-to-html -- --input weight-scan/folder-content.json --output weight-scan/archive.html --include-text-only
+```
+
+The default output is `weight-scan/folder-content.html`. Open it in a browser and keep the sibling `folder-content.assets/` directory with the page when moving it. The timeline shows publication dates and collection batch dividers, with compact image thumbnails that link to the originals. By default, it shows posts with images, sorted oldest first within each batch, using the `Asia/Shanghai` timezone and 96 px thumbnails.
+
+HTML accepts the same conversion flags as Markdown. Use the `TELEGRAM_HTML_*` settings in `.env.example` to configure paths, thumbnail width, filtering, timezone, and sort order.
 
 ## Notes
 

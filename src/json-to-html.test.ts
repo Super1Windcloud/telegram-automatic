@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, rmdir, unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { test } from "node:test";
+import { readContentExportOptions } from "./content-export.js";
+import { renderContentHtml, writeContentHtml } from "./json-to-html.js";
+
+const image = { mimeType: "image/png", base64: "AQID" };
+
+test("HTML paths follow the scan settings and HTML overrides are format-specific", () => {
+  const defaults = readContentExportOptions("html", [], {});
+  assert.equal(defaults.input, resolve("weight-scan", "folder-content.json"));
+  assert.equal(defaults.output, resolve("weight-scan", "folder-content.html"));
+  assert.equal(defaults.assetsDirectory, resolve("weight-scan", "folder-content.assets"));
+  assert.equal(defaults.imageWidth, 96);
+  assert.equal(defaults.requireImages, true);
+
+  const options = readContentExportOptions("html", ["--output", "html/custom.htm", "--include-text-only"], {
+    TELEGRAM_SCAN_OUTPUT: "archives", TELEGRAM_SCAN_EXPORT_FILE: "scan.json",
+    TELEGRAM_HTML_OUTPUT: "ignored.html", TELEGRAM_HTML_ASSETS_DIR: "pictures",
+    TELEGRAM_HTML_IMAGE_WIDTH: "80", TELEGRAM_MARKDOWN_INPUT: "ignored.json",
+  });
+  assert.equal(options.input, resolve("archives", "scan.json"));
+  assert.equal(options.output, resolve("html", "custom.htm"));
+  assert.equal(options.assetsDirectory, resolve("html", "pictures"));
+  assert.equal(options.imageWidth, 80);
+  assert.equal(options.requireImages, false);
+  assert.throws(() => readContentExportOptions("html", ["--output", "archive.md"], {}), /\.html/);
+});
+
+test("HTML escapes archive text and retains visible batches and compact image groups", () => {
+  const payload = {
+    folder: '<b>归档 & "图片"</b>',
+    complete: false,
+    records: [
+      { text: '首批\n<script>alert("x")</script>', images: [image, image], sources: [{ date: "2026-11-17T00:00:00Z", links: ["https://t.me/example/1"] }] },
+      { text: "纯文字" },
+      { text: "追加较晚", images: [image], sources: [{ date: "2026-11-16T00:00:00Z" }] },
+      { text: "追加较早", images: [image], sources: [{ date: "2026-11-15T00:00:00Z" }] },
+    ],
+    batches: [{ recordCount: 2 }, { recordCount: 2, finishedAt: "2026-11-18T16:00:00Z", complete: false }],
+  };
+  const result = renderContentHtml(payload);
+  assert.match(result.html, /<h1>&lt;b&gt;归档 &amp; &quot;图片&quot;&lt;\/b&gt; · 消息内容<\/h1>/);
+  assert.match(result.html, /首批\n&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;/);
+  assert.doesNotMatch(result.html, /<script|t\.me|纯文字/);
+  assert.match(result.html, /第 2 批 · 新增 2 条/);
+  assert.match(result.html, /2026-11-19 00:00:00（Asia\/Shanghai） · 部分采集/);
+  assert.deepEqual([...result.html.matchAll(/<p class="caption">([\s\S]*?)<\/p>/g)].map((match) => match[1].split("\n")[0]),
+    ["首批", "追加较早", "追加较晚"]);
+  assert.equal((result.html.match(/class="photo"/g) ?? []).length, 4);
+  assert.equal(result.exported, 3);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.assets.length, 1);
+  assert.equal(renderContentHtml(payload, "images", 96, false).exported, 4);
+});
+
+test("HTML writes relative URL-encoded image links and downloads the SVG original", async () => {
+  const root = await mkdtemp(join(tmpdir(), "telegram-html-test-"));
+  const output = join(root, "归档.html");
+  const assetsDirectory = join(root, "图片 (1)");
+  try {
+    const svg = { mimeType: "image/svg+xml", base64: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64") };
+    await writeContentHtml({ records: [{ text: "", images: [image, svg] }] }, { output, assetsDirectory });
+    const html = await readFile(output, "utf8");
+    const links = [...html.matchAll(/<a class="photo" href="([^"]+)" ([^>]+)><img src="([^"]+)"/g)];
+    assert.equal(links.length, 2);
+    assert.match(links[0][2], /target="_blank"/);
+    assert.equal(links[1][2], "download");
+    for (const [index, link] of links.entries()) {
+      assert.match(link[1], /%20%281%29/);
+      assert.equal(link[1], link[3]);
+      const assetPath = resolve(dirname(output), decodeURIComponent(link[1]));
+      assert.deepEqual(await readFile(assetPath), Buffer.from([image, svg][index].base64, "base64"));
+    }
+  } finally {
+    for (const file of await readdir(assetsDirectory)) await unlink(join(assetsDirectory, file));
+    await rmdir(assetsDirectory);
+    await unlink(output);
+    await rmdir(root);
+  }
+});
