@@ -108,39 +108,62 @@ export function renderContentMarkdown(payload: unknown, imageUrlPrefix = "images
     if (!row || typeof row !== "object" || typeof row.text !== "string") throw new Error(`records[${index}].text 必须是字符串。`);
     return { row, index, timestamp: publicationTimestamp(row) };
   });
-  if (order !== "source") {
-    records.sort((left, right) => {
-      if (left.timestamp === null) return right.timestamp === null ? left.index - right.index : 1;
-      if (right.timestamp === null) return -1;
-      return (order === "asc" ? 1 : -1) * (left.timestamp - right.timestamp) || left.index - right.index;
-    });
+  const batches: Array<{ label: string; records: typeof records }> = [];
+  if ("batches" in payload) {
+    if (!Array.isArray(payload.batches)) throw new Error("输入 JSON 的 batches 必须是数组。");
+    let offset = 0;
+    for (const [index, batch] of payload.batches.entries()) {
+      if (!Number.isSafeInteger(batch?.recordCount) || batch.recordCount <= 0 || offset + batch.recordCount > records.length) {
+        throw new Error(`batches[${index}].recordCount 超出归档记录范围。`);
+      }
+      const finishedAt = typeof batch.finishedAt === "string" ? Date.parse(batch.finishedAt) : Number.NaN;
+      const date = Number.isNaN(finishedAt) ? "未知" : formattedTimestamp(finishedAt, dateFormatter, timeZone);
+      const label = `## 第 ${index + 1} 批 · 新增 ${batch.recordCount} 条\n\n采集完成：${date}${batch.complete === false ? " · 部分采集" : ""}`;
+      batches.push({ label, records: records.slice(offset, offset + batch.recordCount) });
+      offset += batch.recordCount;
+    }
+    if (offset !== records.length) throw new Error("批次记录数与 records 不一致。");
+  } else {
+    batches.push({ label: "", records });
   }
-  const sections: string[] = [];
+  const compareRecords = (left: typeof records[number], right: typeof records[number]) => {
+    if (left.timestamp === null) return right.timestamp === null ? left.index - right.index : 1;
+    if (right.timestamp === null) return -1;
+    return (order === "asc" ? 1 : -1) * (left.timestamp - right.timestamp) || left.index - right.index;
+  };
   const assets = new Map<string, MarkdownAsset>();
+  const sections: string[] = [];
+  let exported = 0;
   let imageCount = 0;
   let skipped = 0;
-  for (const { row, index, timestamp } of records) {
-    if (row.images !== undefined && !Array.isArray(row.images)) throw new Error(`records[${index}].images 必须是数组。`);
-    const images = (row.images ?? []).map((image: unknown, imageIndex: number) => {
-      const asset = imageAsset(image, `records[${index}].images[${imageIndex}]`);
-      if (!assets.has(asset.fileName)) assets.set(asset.fileName, asset);
-      imageCount += 1;
-      const url = htmlAttribute(`${imageUrlPrefix}/${asset.fileName}`);
-      return `<a href="${url}"><img src="${url}" alt="图片 ${imageIndex + 1}" width="${thumbnailWidth}" loading="lazy"></a>`;
-    });
-    if (!images.length && (requireImages || !row.text.trim())) { skipped += 1; continue; }
-    const text = row.text.trim() ? row.text.split(/\r\n|\n|\r/).map((line: string) => `> ${line}${line ? "  " : ""}`).join("\n") : "";
-    // Zed routes standalone HTML blocks through its image parser, unlike bare inline HTML.
-    const gallery = images.length ? `<p>\n${images.join(" ")}\n</p>` : "";
-    const date = timestamp === null ? "未知" : formattedTimestamp(timestamp, dateFormatter, timeZone);
-    sections.push([`## ${sections.length + 1}`, `发布日期：${date}`, text, gallery].filter(Boolean).join("\n\n"));
+  for (const batch of batches) {
+    if (order !== "source") batch.records.sort(compareRecords);
+    const posts: string[] = [];
+    for (const { row, index, timestamp } of batch.records) {
+      if (row.images !== undefined && !Array.isArray(row.images)) throw new Error(`records[${index}].images 必须是数组。`);
+      const images = (row.images ?? []).map((image: unknown, imageIndex: number) => {
+        const asset = imageAsset(image, `records[${index}].images[${imageIndex}]`);
+        if (!assets.has(asset.fileName)) assets.set(asset.fileName, asset);
+        imageCount += 1;
+        const url = htmlAttribute(`${imageUrlPrefix}/${asset.fileName}`);
+        return `<a href="${url}"><img src="${url}" alt="图片 ${imageIndex + 1}" width="${thumbnailWidth}" loading="lazy"></a>`;
+      });
+      if (!images.length && (requireImages || !row.text.trim())) { skipped += 1; continue; }
+      const text = row.text.trim() ? row.text.split(/\r\n|\n|\r/).map((line: string) => `> ${line}${line ? "  " : ""}`).join("\n") : "";
+      // Zed routes standalone HTML blocks through its image parser, unlike bare inline HTML.
+      const gallery = images.length ? `<p>\n${images.join(" ")}\n</p>` : "";
+      const date = timestamp === null ? "未知" : formattedTimestamp(timestamp, dateFormatter, timeZone);
+      exported += 1;
+      posts.push([`${batch.label ? "###" : "##"} ${exported}`, `发布日期：${date}`, text, gallery].filter(Boolean).join("\n\n"));
+    }
+    if (posts.length) sections.push([batch.label, posts.join("\n\n---\n\n")].filter(Boolean).join("\n\n"));
   }
   const incomplete = "complete" in payload && payload.complete === false ? "> 原始 JSON 标记为未完成采集，本文仅包含其中已导出的内容。\n\n" : "";
   const finishedAt = "finishedAt" in payload && typeof payload.finishedAt === "string" ? Date.parse(payload.finishedAt) : Number.NaN;
   const snapshot = Number.isNaN(finishedAt) ? "" : `快照采集完成：${formattedTimestamp(finishedAt, dateFormatter, timeZone)}\n\n`;
   const orderLabel = order === "asc" ? "发布日期从早到晚" : order === "desc" ? "发布日期从晚到早" : "原始 JSON 顺序";
-  const markdown = `# ${inline(folder)} · 消息内容\n\n${incomplete}${snapshot}排序：${orderLabel}。\n\n共 ${payload.records.length} 条内容，导出 ${sections.length} 条${requireImages ? "带图片的" : ""}内容、${imageCount} 张图片，跳过 ${skipped} 条内容。\n\n${sections.join("\n\n---\n\n")}\n`;
-  return { markdown, exported: sections.length, skipped, imageCount, assets: [...assets.values()] };
+  const markdown = `# ${inline(folder)} · 消息内容\n\n${incomplete}${snapshot}${"batches" in payload ? "批次内排序" : "排序"}：${orderLabel}。\n\n共 ${payload.records.length} 条内容，导出 ${exported} 条${requireImages ? "带图片的" : ""}内容、${imageCount} 张图片，跳过 ${skipped} 条内容。\n\n${sections.join("\n\n---\n\n")}\n`;
+  return { markdown, exported, skipped, imageCount, assets: [...assets.values()] };
 }
 
 export async function writeContentMarkdown(payload: unknown, options: { output: string; assetsDirectory: string; imageWidth?: number; requireImages?: boolean; timeZone?: string; sortOrder?: SortOrder }) {
@@ -159,7 +182,7 @@ export async function jsonToMarkdown(argv: string[]): Promise<void> {
   loadEnvironment();
   const options = readMarkdownOptions(argv);
   if (options.help) {
-    console.log("npm run json-to-markdown -- [--input <JSON路径>] [--output <Markdown路径>] [--assets-dir <图片目录>] [--image-width <像素>] [--timezone <时区>] [--sort-order asc|desc|source] [--include-text-only | --images-only]\n默认只保留带图片条目，按发布日期从早到晚排列；使用 TELEGRAM_MARKDOWN_SORT_ORDER 配置排序。每条标注原消息时间，默认 Asia/Shanghai，可用 TELEGRAM_MARKDOWN_TIMEZONE 配置。顶部标注快照采集时间，保留归档历史，不等同于实时频道列表。\n图片默认宽 120px，使用兼容 Zed 的独立 HTML 段落紧凑排列、自动换行，点击查看原图。不显示来源链接，不调用 Telegram、OCR 或模型。");
+    console.log("npm run json-to-markdown -- [--input <JSON路径>] [--output <Markdown路径>] [--assets-dir <图片目录>] [--image-width <像素>] [--timezone <时区>] [--sort-order asc|desc|source] [--include-text-only | --images-only]\n默认只保留带图片条目，按批次显示分割线、采集时间和新增条数；每批按发布日期从早到晚排列，可用 TELEGRAM_MARKDOWN_SORT_ORDER 配置排序。每条标注原消息时间，默认 Asia/Shanghai，可用 TELEGRAM_MARKDOWN_TIMEZONE 配置。\n图片默认宽 120px，使用兼容 Zed 的独立 HTML 段落紧凑排列、自动换行，点击查看原图。不显示来源链接，不调用 Telegram、OCR 或模型。");
     return;
   }
   const payload: unknown = JSON.parse(await readFile(options.input, "utf8"));

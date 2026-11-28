@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, readFile, readdir, rmdir, unlink } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message, TelegramClient } from "@mtcute/node";
@@ -85,6 +85,76 @@ test("mixed albums combine text and keep static images, including image document
     assert.deepEqual(result.records[0].images.map((image: { mimeType: string }) => image.mimeType), ["image/jpeg", "image/png"]);
     assert.deepEqual(result.records[0].sources[0].messageIds, [1, 2]);
     assert.equal(result.stats.videosSkipped, 1);
+  } finally { await clean(directory); }
+});
+
+test("rescans skip legacy records and append only new batches without downloading archived images", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "telegram-collect-test-"));
+  const exportFile = join(directory, "result.json");
+  const options = { ...readExportOptions([], { TELEGRAM_SCAN_FOLDER: "test" }), exportFile };
+  const channels = [channel(1), channel(2)];
+  const histories = [[message(5, "ＡＢＣ\n旧消息", photo("old")), message(4, "", photo("old-uncaptioned"))], []];
+  const downloaded: string[] = [];
+  const client = { iterHistory: (peer: { channelId: number }) => history(histories[peer.channelId - 1]),
+    downloadAsIterable: (id: string) => (async function* () {
+      downloaded.push(id); yield new Uint8Array([1, 2, 3]);
+    })() } as unknown as TelegramClient;
+  try {
+    await exportFolderContents(client, channels, options);
+    const legacy = JSON.parse(await readFile(exportFile, "utf8"));
+    delete legacy.batches;
+    const legacyText = JSON.stringify(legacy, null, 2);
+    await writeFile(exportFile, legacyText);
+    const oldMtime = (await stat(exportFile)).mtimeMs;
+
+    histories[0].shift(); // The original captioned message is no longer available.
+    histories[1].push(message(8, "ABC 旧消息", photo("duplicate-old")));
+    await exportFolderContents(client, channels, options);
+    assert.equal(await readFile(exportFile, "utf8"), legacyText);
+    assert.equal((await stat(exportFile)).mtimeMs, oldMtime);
+    assert.deepEqual(downloaded, ["old", "old-uncaptioned"]);
+
+    histories[0].unshift(message(9, "新消息", photo("new")));
+    histories[1].unshift(message(10, " 新消息 ", photo("duplicate-new")), message(4, "", photo("new-uncaptioned")));
+    await exportFolderContents(client, channels, options);
+    const appendedText = await readFile(exportFile, "utf8");
+    const appended = JSON.parse(appendedText);
+    assert.deepEqual(appended.records.slice(0, 2), legacy.records);
+    assert.deepEqual(appended.records.slice(2).map((row: { text: string }) => row.text), ["新消息", ""]);
+    assert.equal(appended.records[2].sources.length, 2);
+    assert.equal(appended.stats.uniquePosts, 2);
+    assert.equal(appended.stats.archivedPostsSkipped, 2);
+    assert.equal(appended.stats.duplicatesRemoved, 1);
+    assert.deepEqual(downloaded, ["old", "old-uncaptioned", "new", "new-uncaptioned"]);
+    assert.deepEqual(appended.batches.map((batch: { recordCount: number }) => batch.recordCount), [2, 2]);
+    assert.equal(appended.batches[0].finishedAt, legacy.finishedAt);
+    assert.equal(appended.batches[1].finishedAt, appended.finishedAt);
+    assert.match(appendedText, /    },\r?\n\r?\n    \{/);
+
+    await exportFolderContents(client, channels, options);
+    assert.equal(await readFile(exportFile, "utf8"), appendedText);
+    histories[0].unshift(message(11, "下一批"));
+    await exportFolderContents(client, channels, options);
+    const finalText = await readFile(exportFile, "utf8");
+    const final = JSON.parse(finalText);
+    assert.deepEqual(final.records.slice(0, 4), appended.records);
+    assert.deepEqual(final.batches.slice(0, 2), appended.batches);
+    assert.equal(final.batches[2].recordCount, 1);
+    assert.equal((finalText.match(/    },\r?\n\r?\n    \{/g) ?? []).length, 2);
+    assert.deepEqual(downloaded, ["old", "old-uncaptioned", "new", "new-uncaptioned"]);
+    assert.deepEqual(await readdir(directory), ["result.json"]);
+  } finally { await clean(directory); }
+});
+
+test("an unreadable existing archive is left intact", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "telegram-collect-test-"));
+  const exportFile = join(directory, "result.json");
+  const options = { ...readExportOptions([], { TELEGRAM_SCAN_FOLDER: "test" }), exportFile };
+  try {
+    await writeFile(exportFile, '{"records":[');
+    await assert.rejects(exportFolderContents({} as TelegramClient, [channel(1)], options), /无法读取已有归档/);
+    assert.equal(await readFile(exportFile, "utf8"), '{"records":[');
+    assert.deepEqual(await readdir(directory), ["result.json"]);
   } finally { await clean(directory); }
 });
 

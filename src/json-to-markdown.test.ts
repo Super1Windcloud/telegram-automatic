@@ -107,6 +107,30 @@ test("publication dates use the retained source and configured timezone, includi
   assert.ok(utc.markdown.includes("发布日期：2026-11-15 16:30:00（UTC）"));
 });
 
+test("append batches render with a divider and collection metadata in archive order", () => {
+  const payload = {
+    records: [
+      { text: "首批", images: [image], sources: [{ date: "2026-11-15T00:00:00Z" }] },
+      { text: "追加较晚", images: [image], sources: [{ date: "2026-11-14T00:00:00Z" }] },
+      { text: "追加较早", images: [image], sources: [{ date: "2026-11-13T00:00:00Z" }] },
+      { text: "只有文字", images: [] },
+    ],
+    batches: [
+      { recordCount: 1, finishedAt: "2026-11-15T16:00:00Z" },
+      { recordCount: 2, finishedAt: "2026-11-16T16:00:00Z", complete: false },
+      { recordCount: 1, finishedAt: "2026-11-17T16:00:00Z" },
+    ],
+  };
+  const result = renderContentMarkdown(payload);
+  assert.deepEqual([...result.markdown.matchAll(/^> (.+)  $/gm)].map((match) => match[1]), ["首批", "追加较早", "追加较晚"]);
+  assert.match(result.markdown, /\n---\n\n## 第 2 批 · 新增 2 条\n\n采集完成：2026-11-17 00:00:00（Asia\/Shanghai） · 部分采集/);
+  assert.doesNotMatch(result.markdown, /第 3 批/);
+  assert.equal(result.exported, 3);
+  assert.equal(result.skipped, 1);
+  assert.match(renderContentMarkdown(payload, "images", 120, false).markdown, /第 3 批 · 新增 1 条/);
+  assert.throws(() => renderContentMarkdown({ ...payload, batches: [{ recordCount: 5 }] }), /超出归档记录范围/);
+});
+
 test("image filtering drops text-only records, keeps image-only records and renumbers sections", () => {
   const payload = { records: [{ text: "纯文字不应导出", images: [] }, { text: "保留图文", images: [image] },
     { text: "", images: [image] }, { text: "", images: [] }] };
