@@ -189,14 +189,19 @@ const styles = `
     max-height: calc(100dvh - 104px);
   }
   .image-preview-close {
-    display: block;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
     margin: 0 0 8px auto;
-    padding: 4px 10px;
+    padding: 0;
     color: var(--text);
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 4px;
     font: inherit;
+    font-size: 20px;
+    line-height: 1;
     cursor: pointer;
   }
   .image-preview-close:hover { background: var(--fill); }
@@ -482,24 +487,51 @@ const archiveDeleteScript = `
 const imagePreviewScript = `
   const imagePreview = document.querySelector(".image-preview");
   const previewImage = imagePreview.querySelector("img");
+  let previewPhotos = [];
+  let previewIndex = 0;
+  let lastPreviewWheel = -Infinity;
+
+  function showPreviewPhoto(index) {
+    previewIndex = index;
+    const photo = previewPhotos[index];
+    previewImage.src = photo.href;
+    previewImage.alt = photo.querySelector("img").alt;
+  }
 
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const photo = event.target.closest(".photo");
     if (!photo || typeof imagePreview.showModal !== "function") return;
+    const photos = [...document.querySelectorAll(".photo")].filter((link) => link.getClientRects().length > 0);
+    const index = photos.indexOf(photo);
+    if (index === -1) return;
     event.preventDefault();
-    previewImage.src = photo.href;
-    previewImage.alt = photo.querySelector("img").alt;
+    previewPhotos = photos;
+    lastPreviewWheel = -Infinity;
+    showPreviewPhoto(index);
     imagePreview.showModal();
     document.documentElement.classList.add("image-preview-open");
+    document.addEventListener("wheel", scrollPreview, { passive: false });
   });
 
   imagePreview.querySelector("button").addEventListener("click", () => imagePreview.close());
   imagePreview.addEventListener("click", (event) => {
     if (event.target === imagePreview) imagePreview.close();
   });
+  function scrollPreview(event) {
+    if (!imagePreview.open || event.ctrlKey || !event.deltaY) return;
+    event.preventDefault();
+    const now = performance.now();
+    const sameGesture = now - lastPreviewWheel < 150;
+    lastPreviewWheel = now;
+    if (sameGesture) return;
+    const next = previewIndex + Math.sign(event.deltaY);
+    if (next >= 0 && next < previewPhotos.length) showPreviewPhoto(next);
+  }
   imagePreview.addEventListener("close", () => {
     if (imagePreview.open) return;
+    previewPhotos = [];
+    document.removeEventListener("wheel", scrollPreview);
     document.documentElement.classList.remove("image-preview-open");
     previewImage.removeAttribute("src");
   });
@@ -622,7 +654,7 @@ ${canSelect ? `<dialog class="archive-delete-progress" aria-labelledby="archive-
   <p id="archive-delete-status"><span class="archive-delete-spinner" aria-hidden="true"></span>正在删除消息…</p>
 </dialog>` : ""}
 ${hasImages ? `<dialog class="image-preview" aria-label="图片预览">
-  <button class="image-preview-close" type="button" autofocus>关闭</button>
+  <button class="image-preview-close" type="button" aria-label="关闭预览" autofocus>×</button>
   <img alt="">
 </dialog>` : ""}
 ${browserScript ? `<script>${browserScript}</script>` : ""}

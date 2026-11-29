@@ -126,6 +126,7 @@ test("HTML previews images in-page and keeps relative image links with an SVG do
     await writeContentHtml({ records: [{ text: "", images: [image, svg] }] }, { output, assetsDirectory });
     const html = await readFile(output, "utf8");
     assert.match(html, /<dialog class="image-preview" aria-label="图片预览">/);
+    assert.match(html, /<button class="image-preview-close" type="button" aria-label="关闭预览" autofocus>×<\/button>/);
     const links = [...html.matchAll(/<a class="photo" href="([^"]+)"( download)?><img src="([^"]+)"/g)];
     assert.equal(links.length, 2);
     assert.equal(links[0][2], undefined);
