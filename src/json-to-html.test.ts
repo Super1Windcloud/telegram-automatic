@@ -144,3 +144,20 @@ test("an imported batch zero keeps the original and subsequent scan anchors", ()
   assert.match(html, /第 0 批 · 本地补录 1 条/);
   assert.match(html, /Telegram Desktop 导入完成/);
 });
+
+test("batch deletion uses all record IDs, including messages filtered out of HTML", () => {
+  const visible = { id: "a".repeat(64), text: "图文", images: [image] };
+  const hidden = { id: "b".repeat(64), text: "纯文字" };
+  const later = { id: "c".repeat(64), text: "后批", images: [image] };
+  const payload = { records: [visible, hidden, later], batches: [{ number: 0, recordCount: 2 }, { recordCount: 1 }] };
+  const managed = renderContentHtml(payload, "images", 96, true, "UTC", "asc", "test-token").html;
+  assert.doesNotMatch(managed, /纯文字/);
+  assert.ok(managed.includes(`data-batch-number="0" data-record-ids="${visible.id},${hidden.id}"`));
+  assert.ok(managed.includes(`data-batch-number="1" data-record-ids="${later.id}"`));
+  assert.doesNotMatch(renderContentHtml(payload).html, /class="delete-batch"/);
+
+  const single = renderContentHtml({ records: [visible, hidden], batches: [payload.batches[0]] },
+    "images", 96, true, "UTC", "asc", "test-token").html;
+  assert.match(single, /<div class="batch-title-row"><h2>[^<]+<\/h2><button class="delete-batch"/);
+  assert.doesNotMatch(single, /<nav class="batch-nav"/);
+});

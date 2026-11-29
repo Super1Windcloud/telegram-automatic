@@ -128,7 +128,7 @@ npm run json-to-html -- --input weight-scan/folder-content.json --output weight-
 
 命令行参数与 Markdown 转换一致，路径、宽度、过滤、时区和排序可在 `.env` 中通过 `TELEGRAM_HTML_*` 配置，示例见 `.env.example`。
 
-执行 `npm run edit-archive`，打开 `http://127.0.0.1:3333/`。可点击消息旁的「删除」，或跨批次勾选多条消息后点击「删除所选」。确认后更新本地 JSON 和 HTML，后续扫描会跳过这些记录 ID。
+执行 `npm run edit-archive`，打开 `http://127.0.0.1:3333/`。可单条删除、跨批次勾选后删除所选，或点击采集批次旁的「删除」移除整批记录。整批删除包含被图片筛选隐藏的消息。确认后更新本地 JSON 和 HTML，后续扫描会跳过这些记录 ID。
 
 ## 验证
 

@@ -11,7 +11,7 @@ export const sortOrderLabels: Record<SortOrder, string> = {
   source: "原始 JSON 顺序",
 };
 type Asset = { fileName: string; bytes: Buffer };
-type Batch = { number: number; recordCount: number; finishedAt: string | null; incomplete: boolean; imported: boolean };
+type Batch = { number: number; recordCount: number; recordIds: string[]; finishedAt: string | null; incomplete: boolean; imported: boolean };
 type Post = { id?: string; text: string; date: string | null; imageFiles: string[]; timestamp: number | null; sourceIndex: number };
 export type ContentExportTarget = {
   output: string;
@@ -126,7 +126,8 @@ export function prepareContentExport(payload: unknown, format: ExportFormat, wid
   const records = payload.records.map((row, index) => {
     if (!row || typeof row !== "object" || typeof row.text !== "string") throw new Error(`records[${index}].text 必须是字符串。`);
     const date = Array.isArray(row.sources) ? row.sources[0]?.date : undefined;
-    return { row, index, timestamp: timestamp(date) };
+    const id = typeof row.id === "string" && archiveRecordId.test(row.id) ? row.id : undefined;
+    return { row, id, index, timestamp: timestamp(date) };
   });
   const hasBatches = "batches" in payload;
   const groups: Array<{ batch?: Batch; records: typeof records }> = [];
@@ -140,9 +141,10 @@ export function prepareContentExport(payload: unknown, format: ExportFormat, wid
       }
       const { recordCount } = batch;
       const number = archiveBatchNumber(batch.number, previousNumber, index);
-      groups.push({ batch: { number, recordCount, finishedAt: formattedDate(timestamp(batch.finishedAt)),
-        incomplete: batch.complete === false, imported: batch.origin === "telegram_desktop_html" },
-      records: records.slice(offset, offset + recordCount) });
+      const batchRecords = records.slice(offset, offset + recordCount);
+      const recordIds = batchRecords.flatMap(({ id }) => id ? [id] : []);
+      groups.push({ batch: { number, recordCount, recordIds, finishedAt: formattedDate(timestamp(batch.finishedAt)),
+        incomplete: batch.complete === false, imported: batch.origin === "telegram_desktop_html" }, records: batchRecords });
       offset += recordCount;
       previousNumber = number;
     }
@@ -163,7 +165,7 @@ export function prepareContentExport(payload: unknown, format: ExportFormat, wid
   for (const { batch, records: batchRecords } of groups) {
     if (order !== "source") batchRecords.sort(compareRecords);
     const posts: Post[] = [];
-    for (const { row, index, timestamp } of batchRecords) {
+    for (const { row, id, index, timestamp } of batchRecords) {
       if (row.images !== undefined && !Array.isArray(row.images)) throw new Error(`records[${index}].images 必须是数组。`);
       const imageFiles = (row.images ?? []).map((image: unknown, imageIndex: number) => {
         const asset = imageAsset(image, `records[${index}].images[${imageIndex}]`);
@@ -173,7 +175,6 @@ export function prepareContentExport(payload: unknown, format: ExportFormat, wid
       });
       if (!imageFiles.length && (requireImages || !row.text.trim())) { skipped += 1; continue; }
       exported += 1;
-      const id = typeof row.id === "string" && archiveRecordId.test(row.id) ? row.id : undefined;
       posts.push({ id, text: row.text, date: formattedDate(timestamp), imageFiles, timestamp, sourceIndex: index });
     }
     if (posts.length) sections.push({ batch, posts });

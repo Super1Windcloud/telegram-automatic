@@ -91,7 +91,8 @@ const styles = `
   .batch-arrows button:disabled { opacity: .45; cursor: default; }
   .batch-arrows button:not(:disabled):hover, .batch-links a:hover, .batch-links a[aria-current] { background: var(--fill); }
   .batch-links { list-style: none; padding: 0; margin: 8px 0 12px; min-height: 0; overflow: auto; }
-  .batch-links a { display: block; padding: 6px 8px; border-radius: 4px; color: var(--text); text-decoration: none; }
+  .batch-links li, .batch-title-row { display: flex; align-items: start; gap: 4px; }
+  .batch-links a { display: block; flex: 1; min-width: 0; padding: 6px 8px; border-radius: 4px; color: var(--text); text-decoration: none; }
   .batch-links a[aria-current] { color: var(--accent); font-weight: 600; }
   .batch-links time, .batch-links .unknown-date { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
   .batch-nav :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -100,6 +101,7 @@ const styles = `
   .batch + .batch { margin-top: 24px; }
   .batch-header { padding: 12px 0 8px; border-bottom: 1px solid var(--line); }
   .batch-header h2 { color: var(--accent); font-size: 15px; margin: 0; }
+  .batch-title-row { justify-content: space-between; }
   .batch-meta { margin: 2px 0 0; }
   article { padding: 12px 0; border-bottom: 1px solid var(--line); }
   .date { margin: 0 0 6px; font-variant-numeric: tabular-nums; }
@@ -111,7 +113,7 @@ const styles = `
   .post-select input { margin: 0; accent-color: var(--accent); cursor: pointer; }
   .delete-toolbar { margin-top: 10px; }
   .batch-nav .delete-toolbar { margin: 0 0 8px; }
-  .delete-post, .delete-selected, .clear-selection {
+  .delete-post, .delete-selected, .clear-selection, .delete-batch {
     flex: none;
     padding: 2px 8px;
     color: var(--muted);
@@ -122,9 +124,9 @@ const styles = `
     font-size: 12px;
     cursor: pointer;
   }
-  :is(.delete-post, .delete-selected, .clear-selection):not(:disabled):hover { color: var(--text); background: var(--fill); }
-  :is(.delete-post, .delete-selected, .clear-selection):focus-visible { outline: 2px solid var(--accent); }
-  :is(.delete-post, .delete-selected, .clear-selection):disabled { opacity: .6; cursor: default; }
+  :is(.delete-post, .delete-selected, .clear-selection, .delete-batch):not(:disabled):hover { color: var(--text); background: var(--fill); }
+  :is(.delete-post, .delete-selected, .clear-selection, .delete-batch):focus-visible { outline: 2px solid var(--accent); }
+  :is(.delete-post, .delete-selected, .clear-selection, .delete-batch):disabled { opacity: .6; cursor: default; }
   .photos { display: flex; flex-wrap: wrap; gap: 4px; }
   .photo {
     display: block;
@@ -270,13 +272,13 @@ const archiveDeleteScript = `
     bulkDelete.disabled = clearSelection.disabled = count === 0;
   }
 
-  async function deleteMessages(ids, button) {
+  async function deleteMessages(ids, button, description) {
     if (!editToken) {
       alert("请运行 npm run edit-archive，并打开终端显示的本地管理地址。");
       return;
     }
     if (deleting || !ids.length) return;
-    const selection = ids.length === 1 ? "这条消息" : "选中的 " + ids.length + " 条消息";
+    const selection = description ?? (ids.length === 1 ? "这条消息" : "选中的 " + ids.length + " 条消息");
     if (!confirm("从本地归档删除" + selection + "？之后的扫描也会跳过相同记录。")) return;
     deleting = true;
     button.disabled = true;
@@ -302,8 +304,14 @@ const archiveDeleteScript = `
   }
 
   document.addEventListener("click", (event) => {
-    const button = event.target.closest(".delete-post");
-    if (button && !button.disabled) void deleteMessages([button.dataset.recordId], button);
+    const button = event.target.closest(".delete-post, .delete-batch");
+    if (!button || button.disabled) return;
+    if (button.dataset.recordIds) {
+      const ids = button.dataset.recordIds.split(",");
+      void deleteMessages(ids, button, "第 " + button.dataset.batchNumber + " 批的全部 " + ids.length + " 条消息");
+    } else {
+      void deleteMessages([button.dataset.recordId], button);
+    }
   });
   bulkDelete?.addEventListener("click", () => {
     void deleteMessages(selectedPosts().map((input) => input.value), bulkDelete);
@@ -326,6 +334,11 @@ export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", w
   const canSort = content.sections.some(({ posts }) => posts.length > 1);
   const hasDeleteButtons = content.sections.some(({ posts }) => posts.some(({ id }) => id));
   const canSelect = Boolean(editToken) && hasDeleteButtons;
+  const batches = content.sections.flatMap(({ batch }) => batch ? [batch] : []);
+  const hasNavigation = batches.length > 1;
+  const deleteBatchButton = (number: number, recordIds: string[], recordCount: number) => canSelect && recordIds.length === recordCount
+    ? `<button class="delete-batch" type="button" data-batch-number="${number}" data-record-ids="${recordIds.join(",")}" aria-label="删除第 ${number} 批">删除</button>`
+    : "";
   const deleteToolbar = canSelect ? `<div class="delete-toolbar">
   <button class="delete-selected" type="button" disabled>删除所选</button>
   <button class="clear-selection" type="button" disabled>清空选择</button>
@@ -338,8 +351,10 @@ ${Object.entries(sortOrderLabels).map(([value, label]) =>
   </select>
 </label>` : "";
   const sections = content.sections.map(({ batch, posts }) => {
+    const batchTitle = batch ? `<h2>第 ${batch.number} 批 · ${batch.imported ? "本地补录" : "新增"} ${batch.recordCount} 条</h2>` : "";
+    const batchDelete = batch && !hasNavigation ? deleteBatchButton(batch.number, batch.recordIds, batch.recordCount) : "";
     const heading = batch ? `<header class="batch-header">
-  <h2>第 ${batch.number} 批 · ${batch.imported ? "本地补录" : "新增"} ${batch.recordCount} 条</h2>
+  ${batchDelete ? `<div class="batch-title-row">${batchTitle}${batchDelete}</div>` : batchTitle}
   <p class="batch-meta">${batch.imported ? "Telegram Desktop 导入完成" : "采集完成"}：${escapeHtml(batch.finishedAt ?? "未知")}${batch.incomplete ? " · 部分采集" : ""}</p>
 </header>` : "";
     const articles = posts.map(({ id, text, date, imageFiles, timestamp, sourceIndex }) => {
@@ -364,8 +379,6 @@ ${[gallery, caption].filter(Boolean).join("\n")}
     });
     return `<section class="batch"${batch ? ` id="batch-${batch.number}"` : ""}>\n${[heading, ...articles].filter(Boolean).join("\n")}\n</section>`;
   });
-  const batches = content.sections.flatMap(({ batch }) => batch ? [batch] : []);
-  const hasNavigation = batches.length > 1;
   const summary = `<p class="archive-meta">显示 ${content.exported} / ${content.recordCount} 条 · ${content.imageCount} 张图片</p>`;
   const navigation = hasNavigation ? `<nav class="batch-nav" aria-label="采集批次导航">
 <h1>${title}</h1>
@@ -379,9 +392,9 @@ ${deleteToolbar}
   </div>
 </div>
 <ol class="batch-links">
-${batches.map(({ number, finishedAt }) => {
+${batches.map(({ number, finishedAt, recordIds, recordCount }) => {
     const date = finishedAt?.split("（")[0];
-    return `<li><a href="#batch-${number}">第 ${number} 批${date ? `<time>${escapeHtml(date)}</time>` : '<span class="unknown-date">采集时间未知</span>'}</a></li>`;
+    return `<li><a href="#batch-${number}">第 ${number} 批${date ? `<time>${escapeHtml(date)}</time>` : '<span class="unknown-date">采集时间未知</span>'}</a>${deleteBatchButton(number, recordIds, recordCount)}</li>`;
   }).join("\n")}
 </ol>
 ${summary}
