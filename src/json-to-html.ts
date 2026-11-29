@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { contentAssetPrefix, escapeHtml, prepareContentExport, readContentExportOptions, writeContentExport, type ContentExportTarget } from "./content-export.js";
 import { loadEnvironment } from "./env.js";
@@ -30,12 +31,46 @@ const styles = `
   * { box-sizing: border-box; }
   body { margin: 0; }
   .archive { max-width: 820px; min-height: 100vh; margin-inline: auto; background: var(--surface); }
+  .archive.with-navigation { max-width: 1060px; --batch-offset: 12px; }
   .archive-header { padding: 28px 32px 20px; border-bottom: 1px solid var(--line); }
   h1 { margin: 0 0 6px; font-size: 24px; line-height: 1.3; overflow-wrap: anywhere; }
   .archive-meta, .batch-meta, .date, .empty { color: var(--muted); font-size: 13px; }
   .archive-meta { margin: 4px 0 0; }
   .notice { margin: 12px 0 0; padding: 8px 12px; background: var(--fill); color: var(--accent); border-radius: 4px; }
   main { padding: 0 32px 32px; }
+  .with-navigation .archive-body { display: grid; grid-template-columns: 240px minmax(0, 1fr); }
+  .batch-nav {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    z-index: 1;
+    padding: 16px;
+    border-right: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .batch-nav-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .batch-nav-header h2 { margin: 0; font-size: 15px; }
+  .batch-arrows:not([hidden]) { display: flex; gap: 4px; }
+  .batch-arrows button {
+    width: 36px;
+    height: 36px;
+    color: var(--accent);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font: inherit;
+    font-size: 19px;
+    cursor: pointer;
+  }
+  .batch-arrows button:disabled { opacity: .45; cursor: default; }
+  .batch-arrows button:not(:disabled):hover, .batch-links a:hover, .batch-links a[aria-current] { background: var(--fill); }
+  .batch-links { list-style: none; padding: 0; margin: 8px 0 0; overflow: auto; max-height: calc(100vh - 88px); }
+  .batch-links a { display: block; padding: 6px 8px; border-radius: 4px; color: var(--text); text-decoration: none; }
+  .batch-links a[aria-current] { color: var(--accent); font-weight: 600; }
+  .batch-links time, .batch-links .unknown-date { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .batch-nav :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .batch[id] { scroll-margin-top: var(--batch-offset, 12px); }
+  .with-navigation .batch:last-child { min-height: calc(100vh - var(--batch-offset)); }
   .batch + .batch { margin-top: 24px; }
   .batch-header { padding: 12px 0 8px; border-bottom: 1px solid var(--line); }
   .batch-header h2 { color: var(--accent); font-size: 15px; margin: 0; }
@@ -58,7 +93,69 @@ const styles = `
     .archive-header { padding: 20px 16px 16px; }
     main { padding-inline: 16px; }
   }
+  @media (max-width: 760px) {
+    .archive.with-navigation { --batch-offset: 76px; }
+    .with-navigation .archive-body { display: block; }
+    .batch-nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 16px;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .batch-nav-header h2 { display: none; }
+    .batch-links { display: flex; min-width: 0; margin: 0; white-space: nowrap; }
+    .batch-links li { flex: 0 0 auto; }
+    .batch-links a { padding-block: 2px; }
+  }
 `;
+
+const batchNavigationScript = `
+  const links = [...document.querySelectorAll(".batch-links a")];
+  const sections = links.map((link) => document.getElementById(link.hash.slice(1)));
+  const controls = document.querySelector(".batch-arrows");
+  const [previous, next] = controls.querySelectorAll("button");
+  const list = document.querySelector(".batch-links");
+  let current = -1;
+
+  function updateCurrentBatch() {
+    const offset = parseFloat(getComputedStyle(sections[0]).scrollMarginTop) + 2;
+    let index = 0;
+    while (index + 1 < sections.length && sections[index + 1].getBoundingClientRect().top <= offset) index += 1;
+    if (index === current) return;
+    links[current]?.removeAttribute("aria-current");
+    current = index;
+    const link = links[current];
+    link.setAttribute("aria-current", "location");
+    previous.disabled = current === 0;
+    next.disabled = current === links.length - 1;
+    const item = link.getBoundingClientRect();
+    const viewport = list.getBoundingClientRect();
+    list.scrollBy({
+      left: item.left < viewport.left ? item.left - viewport.left : Math.max(0, item.right - viewport.right),
+      top: item.top < viewport.top ? item.top - viewport.top : Math.max(0, item.bottom - viewport.bottom),
+    });
+  }
+
+  function jump(direction) {
+    const target = current + direction;
+    if (target < 0 || target >= links.length) return;
+    const hash = links[target].hash;
+    if (location.hash === hash) sections[target].scrollIntoView();
+    else location.hash = hash;
+    updateCurrentBatch();
+  }
+
+  previous.addEventListener("click", () => jump(-1));
+  next.addEventListener("click", () => jump(1));
+  addEventListener("scroll", updateCurrentBatch, { passive: true });
+  addEventListener("resize", updateCurrentBatch);
+  addEventListener("hashchange", updateCurrentBatch);
+  controls.hidden = false;
+  updateCurrentBatch();
+`;
+const batchScriptHash = createHash("sha256").update(batchNavigationScript).digest("base64");
 
 export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", width?: number, requireImages?: boolean,
   timeZone?: string, sortOrder?: ContentExportTarget["sortOrder"]) {
@@ -84,8 +181,25 @@ export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", w
 ${[gallery, caption].filter(Boolean).join("\n")}
 </article>`;
     });
-    return `<section class="batch">\n${[heading, ...articles].filter(Boolean).join("\n")}\n</section>`;
+    return `<section class="batch"${batch ? ` id="batch-${batch.number}"` : ""}>\n${[heading, ...articles].filter(Boolean).join("\n")}\n</section>`;
   });
+  const batches = content.sections.flatMap(({ batch }) => batch ? [batch] : []);
+  const hasNavigation = batches.length > 1;
+  const navigation = hasNavigation ? `<nav class="batch-nav" aria-label="采集批次导航">
+<div class="batch-nav-header">
+  <h2>采集批次</h2>
+  <div class="batch-arrows" hidden>
+    <button type="button" aria-label="上一批" title="上一批">↑</button>
+    <button type="button" aria-label="下一批" title="下一批">↓</button>
+  </div>
+</div>
+<ol class="batch-links">
+${batches.map(({ number, finishedAt }) => {
+    const date = finishedAt?.split("（")[0];
+    return `<li><a href="#batch-${number}">第 ${number} 批${date ? `<time>${escapeHtml(date)}</time>` : '<span class="unknown-date">采集时间未知</span>'}</a></li>`;
+  }).join("\n")}
+</ol>
+</nav>` : "";
   const finishedAt = content.finishedAt ? `<p class="archive-meta">采集完成：${escapeHtml(content.finishedAt)}</p>` : "";
   const notice = content.incomplete ? '<p class="notice">归档含未完成的采集批次。</p>' : "";
   const html = `<!doctype html>
@@ -93,24 +207,28 @@ ${[gallery, caption].filter(Boolean).join("\n")}
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'${hasNavigation ? `; script-src 'sha256-${batchScriptHash}'` : ""}">
 <title>${title}</title>
 <style>
   .archive { --thumbnail-width: ${content.thumbnailWidth}px; }
 ${styles}</style>
 </head>
 <body>
-<div class="archive">
+<div class="archive${hasNavigation ? " with-navigation" : ""}">
 <header class="archive-header">
 <h1>${title}</h1>
 <p class="archive-meta">显示 ${content.exported} / ${content.recordCount} 条 · ${content.imageCount} 张图片 · ${content.hasBatches ? "批次内排序：" : ""}${content.orderLabel}</p>
 ${finishedAt}
 ${notice}
 </header>
+<div class="archive-body">
+${navigation}
 <main>
 ${sections.join("\n") || '<p class="empty">没有可显示的消息。</p>'}
 </main>
 </div>
+</div>
+${hasNavigation ? `<script>${batchNavigationScript}</script>` : ""}
 </body>
 </html>
 `;

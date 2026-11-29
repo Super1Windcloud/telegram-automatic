@@ -21,7 +21,7 @@
     "clear-private-folder": "tsx index.ts clear-private-folder",
     "purge-deleted-users": "tsx index.ts purge-deleted-users",
     "scan-folder-weight": "tsx index.ts scan-folder-weight",
-    "scan": "tsx index.ts scan && tsx index.ts json-to-markdown",
+    "scan": "tsx index.ts scan && tsx index.ts json-to-html",
     "message-stats": "tsx index.ts message-stats",
     "test:message-stats": "tsx --test src/message-stats.test.ts",
     "json-to-markdown": "tsx index.ts json-to-markdown",

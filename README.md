@@ -209,7 +209,7 @@ npm run json-to-html
 npm run json-to-html -- --input weight-scan/folder-content.json --output weight-scan/archive.html --include-text-only
 ```
 
-The default output is `weight-scan/folder-content.html`. Open it in a browser and keep the sibling `folder-content.assets/` directory with the page when moving it. The timeline shows publication dates and collection batch dividers, with compact image thumbnails that link to the originals. By default, it shows posts with images, sorted oldest first within each batch, using the `Asia/Shanghai` timezone and 96 px thumbnails.
+The default output is `weight-scan/folder-content.html`. Open it in a browser and keep the sibling `folder-content.assets/` directory with the page when moving it. The timeline shows publication dates and collection batch dividers, with compact image thumbnails that link to the originals. When multiple batches are visible, the sidebar highlights the current batch. Use its arrows or date links to jump to a divider. By default, the timeline shows posts with images, sorted oldest first within each batch, using the `Asia/Shanghai` timezone and 96 px thumbnails.
 
 HTML accepts the same conversion flags as Markdown. Use the `TELEGRAM_HTML_*` settings in `.env.example` to configure paths, thumbnail width, filtering, timezone, and sort order.
 

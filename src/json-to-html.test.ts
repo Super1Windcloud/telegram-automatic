@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, readdir, rmdir, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -44,7 +45,7 @@ test("HTML escapes archive text and retains visible batches and compact image gr
   const result = renderContentHtml(payload);
   assert.match(result.html, /<h1>&lt;b&gt;归档 &amp; &quot;图片&quot;&lt;\/b&gt; · 消息内容<\/h1>/);
   assert.match(result.html, /首批\n&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;/);
-  assert.doesNotMatch(result.html, /<script|t\.me|纯文字/);
+  assert.doesNotMatch(result.html, /<script>alert|t\.me|纯文字/);
   assert.match(result.html, /第 2 批 · 新增 2 条/);
   assert.match(result.html, /2026-11-19 00:00:00（Asia\/Shanghai） · 部分采集/);
   assert.deepEqual([...result.html.matchAll(/<p class="caption">([\s\S]*?)<\/p>/g)].map((match) => match[1].split("\n")[0]),
@@ -54,6 +55,27 @@ test("HTML escapes archive text and retains visible batches and compact image gr
   assert.equal(result.skipped, 1);
   assert.equal(result.assets.length, 1);
   assert.equal(renderContentHtml(payload, "images", 96, false).exported, 4);
+});
+
+test("sidebar links jump to visible batch dividers and authorize only the embedded navigation script", () => {
+  const payload = {
+    records: [{ text: "", images: [image] }, { text: "没有图片" }, { text: "", images: [image] }],
+    batches: [{ recordCount: 1, finishedAt: "2026-11-15T16:00:00Z" }, { recordCount: 1 }, { recordCount: 1 }],
+  };
+  const { html } = renderContentHtml(payload);
+  const navigation = html.match(/<nav class="batch-nav"[\s\S]+?<\/nav>/)?.[0];
+  assert.ok(navigation);
+  assert.deepEqual([...navigation.matchAll(/href="#(batch-\d+)"/g)].map((match) => match[1]), ["batch-1", "batch-3"]);
+  assert.deepEqual([...html.matchAll(/<section class="batch" id="([^"]+)"/g)].map((match) => match[1]), ["batch-1", "batch-3"]);
+  assert.match(navigation, /<time>2026-11-16 00:00:00<\/time>/);
+  assert.match(navigation, /aria-label="上一批"[^>]*>↑/);
+  assert.match(navigation, /aria-label="下一批"[^>]*>↓/);
+  const script = html.match(/<script>([\s\S]+?)<\/script>/)?.[1];
+  assert.ok(script);
+  assert.ok(html.includes(`script-src 'sha256-${createHash("sha256").update(script).digest("base64")}'`));
+
+  const singleBatch = renderContentHtml({ records: payload.records.slice(0, 1), batches: [payload.batches[0]] }).html;
+  assert.doesNotMatch(singleBatch, /<nav|<script>|script-src/);
 });
 
 test("HTML writes relative URL-encoded image links and downloads the SVG original", async () => {
