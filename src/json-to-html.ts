@@ -171,29 +171,38 @@ const styles = `
   .photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .photo:hover, .photo:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .image-preview {
+    position: fixed;
+    inset: 0;
     width: fit-content;
-    max-width: calc(100% - 24px);
-    max-height: calc(100% - 24px);
-    padding: 12px;
+    height: fit-content;
+    max-width: 100%;
+    max-height: 100%;
+    margin: auto;
+    padding: 0;
     color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 8px;
+    background: transparent;
+    border: 0;
+    overflow: visible;
   }
   .image-preview:not([open]) { display: none; }
   .image-preview::backdrop { background: rgb(0 0 0 / 72%); }
   .image-preview img {
     display: block;
-    max-width: calc(100vw - 50px);
-    max-height: calc(100vh - 104px);
-    max-height: calc(100dvh - 104px);
+    width: min(100vw, calc(100vh * var(--preview-aspect, 1)));
+    width: min(100dvw, calc(100dvh * var(--preview-aspect, 1)));
+    height: auto;
+    max-height: 100vh;
+    max-height: 100dvh;
+    object-fit: contain;
   }
   .image-preview-close {
+    position: fixed;
+    top: 8px;
+    right: 8px;
     display: grid;
     place-items: center;
     width: 28px;
     height: 28px;
-    margin: 0 0 8px auto;
     padding: 0;
     color: var(--text);
     background: var(--surface);
@@ -498,6 +507,10 @@ const imagePreviewScript = `
     previewImage.alt = photo.querySelector("img").alt;
   }
 
+  previewImage.addEventListener("load", () => {
+    previewImage.style.setProperty("--preview-aspect", previewImage.naturalWidth / previewImage.naturalHeight);
+  });
+
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const photo = event.target.closest(".photo");
@@ -534,6 +547,7 @@ const imagePreviewScript = `
     document.removeEventListener("wheel", scrollPreview);
     document.documentElement.classList.remove("image-preview-open");
     previewImage.removeAttribute("src");
+    previewImage.style.removeProperty("--preview-aspect");
   });
 `;
 
