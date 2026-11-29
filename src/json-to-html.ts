@@ -129,6 +129,36 @@ const styles = `
   :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):not(:disabled):hover { color: var(--text); background: var(--fill); }
   :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):focus-visible { outline: 2px solid var(--accent); }
   :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):disabled { opacity: .6; cursor: default; }
+  :root.archive-deleting { overflow: hidden; }
+  .archive-delete-progress {
+    position: fixed;
+    inset: 0;
+    width: min(280px, calc(100% - 32px));
+    height: fit-content;
+    margin: auto;
+    padding: 20px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    cursor: wait;
+  }
+  .archive-delete-progress:not([open]) { display: none; }
+  .archive-delete-progress::backdrop { background: rgb(0 0 0 / 40%); }
+  .archive-delete-progress p { display: flex; align-items: center; gap: 10px; margin: 0; }
+  .archive-delete-spinner {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    border: 2px solid var(--line);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: archive-delete-spin .8s linear infinite;
+  }
+  @keyframes archive-delete-spin { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) {
+    .archive-delete-spinner { animation: none; }
+  }
   .photos { display: flex; flex-wrap: wrap; gap: 4px; }
   .photo {
     display: block;
@@ -306,7 +336,7 @@ const archiveSearchScript = `
   search.addEventListener("compositionend", applySearch);
   searchDelete?.addEventListener("click", () => {
     const count = matchingRecordIds.length;
-    if (count) void deleteMessages(matchingRecordIds, searchDelete, "当前搜索匹配的 " + count + " 条消息");
+    if (count) void deleteMessages(matchingRecordIds, "当前搜索匹配的 " + count + " 条消息");
   });
   applySearch();
 `;
@@ -339,6 +369,8 @@ const archiveSortScript = `
 
 const archiveDeleteScript = `
   const editToken = document.querySelector('meta[name="archive-edit-token"]')?.content;
+  const archive = document.querySelector(".archive");
+  const deleteProgress = document.querySelector(".archive-delete-progress");
   const bulkDelete = document.querySelector(".delete-selected");
   const clearSelection = document.querySelector(".clear-selection");
   const selectedPosts = () => [...document.querySelectorAll(".select-post:checked")];
@@ -351,7 +383,22 @@ const archiveDeleteScript = `
     bulkDelete.disabled = clearSelection.disabled = count === 0;
   }
 
-  async function deleteMessages(ids, button, description) {
+  function setDeleting(active) {
+    deleting = active;
+    archive.setAttribute("aria-busy", String(active));
+    document.documentElement.classList.toggle("archive-deleting", active);
+    if (typeof deleteProgress.showModal === "function") {
+      if (active) deleteProgress.showModal();
+      else deleteProgress.close();
+    } else {
+      archive.hidden = active;
+      deleteProgress.toggleAttribute("open", active);
+    }
+  }
+
+  deleteProgress?.addEventListener("cancel", (event) => event.preventDefault());
+
+  async function deleteMessages(ids, description) {
     if (!editToken) {
       alert("请运行 npm run edit-archive，并打开终端显示的本地管理地址。");
       return;
@@ -359,11 +406,8 @@ const archiveDeleteScript = `
     if (deleting || !ids.length) return;
     const selection = description ?? (ids.length === 1 ? "这条消息" : "选中的 " + ids.length + " 条消息");
     if (!confirm("从本地归档删除" + selection + "？之后的扫描也会跳过相同记录。")) return;
-    deleting = true;
-    button.disabled = true;
-    const label = button.textContent;
-    button.textContent = "删除中";
     try {
+      setDeleting(true);
       const response = await fetch("/api/records", {
         method: "DELETE",
         headers: { "Content-Type": "application/json", "X-Archive-Token": editToken },
@@ -374,11 +418,9 @@ const archiveDeleteScript = `
       if (result.warning) alert(result.warning);
       location.reload();
     } catch (error) {
-      alert(error.message || "本地删除失败。");
-      deleting = false;
-      button.textContent = label;
-      button.disabled = false;
+      setDeleting(false);
       updateSelection();
+      alert(error.message || "本地删除失败。");
     }
   }
 
@@ -387,13 +429,13 @@ const archiveDeleteScript = `
     if (!button || button.disabled) return;
     if (button.dataset.recordIds) {
       const ids = button.dataset.recordIds.split(",");
-      void deleteMessages(ids, button, "第 " + button.dataset.batchNumber + " 批的全部 " + ids.length + " 条消息");
+      void deleteMessages(ids, "第 " + button.dataset.batchNumber + " 批的全部 " + ids.length + " 条消息");
     } else {
-      void deleteMessages([button.dataset.recordId], button);
+      void deleteMessages([button.dataset.recordId]);
     }
   });
   bulkDelete?.addEventListener("click", () => {
-    void deleteMessages(selectedPosts().map((input) => input.value), bulkDelete);
+    void deleteMessages(selectedPosts().map((input) => input.value));
   });
   clearSelection?.addEventListener("click", () => {
     if (deleting) return;
@@ -518,6 +560,9 @@ ${sections.join("\n") || '<p class="empty">没有可显示的消息。</p>'}
 </div>
 </div>
 </div>
+${canSelect ? `<dialog class="archive-delete-progress" aria-labelledby="archive-delete-status">
+  <p id="archive-delete-status"><span class="archive-delete-spinner" aria-hidden="true"></span>正在删除消息…</p>
+</dialog>` : ""}
 ${browserScript ? `<script>${browserScript}</script>` : ""}
 </body>
 </html>
