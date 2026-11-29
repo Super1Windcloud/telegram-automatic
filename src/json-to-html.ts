@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { contentAssetPrefix, escapeHtml, prepareContentExport, readContentExportOptions, sortOrderLabels, writeContentExport, type ContentExportTarget } from "./content-export.js";
 import { loadEnvironment } from "./env.js";
+import { acquireArchiveLock } from "./scan-archive.js";
 
 const styles = `
   :root {
@@ -102,6 +103,21 @@ const styles = `
   .batch-meta { margin: 2px 0 0; }
   article { padding: 12px 0; border-bottom: 1px solid var(--line); }
   .date { margin: 0 0 6px; font-variant-numeric: tabular-nums; }
+  .post-header { display: flex; align-items: start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .post-header .date { margin: 0; }
+  .delete-post {
+    flex: none;
+    padding: 2px 8px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .delete-post:hover, .delete-post:focus-visible { color: var(--text); background: var(--fill); }
+  .delete-post:disabled { opacity: .6; cursor: wait; }
   .photos { display: flex; flex-wrap: wrap; gap: 4px; }
   .photo {
     display: block;
@@ -231,11 +247,41 @@ const archiveSortScript = `
   });
 `;
 
+const archiveDeleteScript = `
+  const editToken = document.querySelector('meta[name="archive-edit-token"]')?.content;
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest(".delete-post");
+    if (!button || button.disabled) return;
+    if (!editToken) {
+      alert("请运行 npm run edit-archive，并打开终端显示的本地管理地址。");
+      return;
+    }
+    if (!confirm("从本地归档删除这条消息？之后的扫描也会跳过相同记录。")) return;
+    button.disabled = true;
+    button.textContent = "删除中";
+    try {
+      const response = await fetch("/api/records/" + button.dataset.recordId, {
+        method: "DELETE",
+        headers: { "X-Archive-Token": editToken },
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      if (result.warning) alert(result.warning);
+      location.reload();
+    } catch (error) {
+      alert(error.message || "本地删除失败。");
+      button.textContent = "删除";
+      button.disabled = false;
+    }
+  });
+`;
+
 export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", width?: number, requireImages?: boolean,
-  timeZone?: string, sortOrder?: ContentExportTarget["sortOrder"]) {
+  timeZone?: string, sortOrder?: ContentExportTarget["sortOrder"], editToken?: string) {
   const content = prepareContentExport(payload, "html", width, requireImages, timeZone, sortOrder);
   const title = `${escapeHtml(content.folder)} · 消息内容`;
   const canSort = content.sections.some(({ posts }) => posts.length > 1);
+  const hasDeleteButtons = content.sections.some(({ posts }) => posts.some(({ id }) => id));
   const sortControl = canSort ? `<label class="archive-sort" hidden>
   <span>${content.hasBatches ? "批次内排序" : "排序"}</span>
   <select id="archive-sort">
@@ -248,7 +294,7 @@ ${Object.entries(sortOrderLabels).map(([value, label]) =>
   <h2>第 ${batch.number} 批 · ${batch.imported ? "本地补录" : "新增"} ${batch.recordCount} 条</h2>
   <p class="batch-meta">${batch.imported ? "Telegram Desktop 导入完成" : "采集完成"}：${escapeHtml(batch.finishedAt ?? "未知")}${batch.incomplete ? " · 部分采集" : ""}</p>
 </header>` : "";
-    const articles = posts.map(({ text, date, imageFiles, timestamp, sourceIndex }) => {
+    const articles = posts.map(({ id, text, date, imageFiles, timestamp, sourceIndex }) => {
       const images = imageFiles.map((fileName, index) => {
         const url = escapeHtml(`${imageUrlPrefix}/${fileName}`);
         // SVG thumbnails are rendered as images. Download the original to avoid opening it as an active document.
@@ -258,8 +304,10 @@ ${Object.entries(sortOrderLabels).map(([value, label]) =>
       });
       const gallery = images.length ? `<div class="photos">\n${images.join("\n")}\n</div>` : "";
       const caption = text.trim() ? `<p class="caption">${escapeHtml(text)}</p>` : "";
+      const dateLine = `<p class="date">发布日期：${escapeHtml(date ?? "未知")}</p>`;
+      const postHeader = id ? `<div class="post-header">${dateLine}<button class="delete-post" type="button" data-record-id="${id}" aria-label="删除此条消息">删除</button></div>` : dateLine;
       return `<article${canSort ? ` data-source-index="${sourceIndex}" data-published-at="${timestamp ?? ""}"` : ""}>
-<p class="date">发布日期：${escapeHtml(date ?? "未知")}</p>
+${postHeader}
 ${[gallery, caption].filter(Boolean).join("\n")}
 </article>`;
     });
@@ -286,7 +334,7 @@ ${batches.map(({ number, finishedAt }) => {
 </ol>
 ${summary}
 </nav>` : "";
-  const browserScript = (hasNavigation ? batchNavigationScript : "") + (canSort ? archiveSortScript : "");
+  const browserScript = (hasNavigation ? batchNavigationScript : "") + (canSort ? archiveSortScript : "") + (hasDeleteButtons ? archiveDeleteScript : "");
   const scriptHash = browserScript ? createHash("sha256").update(browserScript).digest("base64") : "";
   const notice = content.incomplete ? '<p class="notice">归档含未完成的采集批次。</p>' : "";
   const archiveHeader = !hasNavigation || notice ? `<header class="archive-header">
@@ -299,7 +347,8 @@ ${hasNavigation ? "" : sortControl}
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'${scriptHash ? `; script-src 'sha256-${scriptHash}'` : ""}">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'${editToken ? "; connect-src 'self'" : ""}${scriptHash ? `; script-src 'sha256-${scriptHash}'` : ""}">
+${editToken ? `<meta name="archive-edit-token" content="${escapeHtml(editToken)}">` : ""}
 <title>${title}</title>
 <style>
   .archive { --thumbnail-width: ${content.thumbnailWidth}px; }
@@ -339,7 +388,10 @@ export async function jsonToHtml(argv: string[]): Promise<void> {
     console.log("npm run json-to-html -- [--input <JSON路径>] [--output <HTML路径>] [--assets-dir <图片目录>] [--image-width <像素>] [--timezone <时区>] [--sort-order asc|desc|source] [--include-text-only | --images-only]\n默认输出与输入同名的 .html。页面按批次展示带图消息和发布日期，缩略图宽度默认 96px。\n可用 TELEGRAM_HTML_* 配置上述选项。");
     return;
   }
-  const payload: unknown = JSON.parse(await readFile(options.input, "utf8"));
-  const result = await writeContentHtml(payload, options);
-  console.log(`已转换 ${result.exported} 条内容、${result.imageCount} 张图片（${result.assets.length} 个图片文件），跳过 ${result.skipped} 条内容；输出：${options.output}\n图片目录：${options.assetsDirectory}`);
+  const release = await acquireArchiveLock(options.input);
+  try {
+    const payload: unknown = JSON.parse(await readFile(options.input, "utf8"));
+    const result = await writeContentHtml(payload, options);
+    console.log(`已转换 ${result.exported} 条内容、${result.imageCount} 张图片（${result.assets.length} 个图片文件），跳过 ${result.skipped} 条内容；输出：${options.output}\n图片目录：${options.assetsDirectory}`);
+  } finally { await release(); }
 }

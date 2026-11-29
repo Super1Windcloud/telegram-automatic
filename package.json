@@ -27,6 +27,7 @@
     "test:message-stats": "tsx --test src/message-stats.test.ts",
     "json-to-markdown": "tsx index.ts json-to-markdown",
     "json-to-html": "tsx index.ts json-to-html",
+    "edit-archive": "tsx index.ts edit-archive",
     "test:markdown": "tsx --test src/json-to-markdown.test.ts",
     "test:weight-scan": "tsx --test src/env.test.ts src/weight-analysis.test.ts src/weight-scan.test.ts src/folder-scan.test.ts",
     "start": "tsx index.ts run",

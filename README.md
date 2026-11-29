@@ -237,6 +237,8 @@ The default output is `weight-scan/folder-content.html`. Open it in a browser an
 
 HTML accepts the same conversion flags as Markdown. Use the `TELEGRAM_HTML_*` settings in `.env.example` to configure paths, thumbnail width, filtering, timezone, and sort order.
 
+Run `npm run edit-archive` and open the loopback address printed in the terminal to delete messages from the local archive. Each deletion requires confirmation, updates the JSON and HTML, and excludes the same record ID from later scans.
+
 ## Notes
 
 - Exported dialog records now also include diagnostic fields such as `entityKind`, `peerType`, `chatType`, `inputPeerType`, `hasPublicUsername`, and `normalizedId`

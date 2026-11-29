@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { archiveBatchNumber, archiveRecordId, replaceArchiveFile } from "./scan-archive.js";
 
 type ExportFormat = "markdown" | "html";
 type SortOrder = "asc" | "desc" | "source";
@@ -11,7 +12,7 @@ export const sortOrderLabels: Record<SortOrder, string> = {
 };
 type Asset = { fileName: string; bytes: Buffer };
 type Batch = { number: number; recordCount: number; finishedAt: string | null; incomplete: boolean; imported: boolean };
-type Post = { text: string; date: string | null; imageFiles: string[]; timestamp: number | null; sourceIndex: number };
+type Post = { id?: string; text: string; date: string | null; imageFiles: string[]; timestamp: number | null; sourceIndex: number };
 export type ContentExportTarget = {
   output: string;
   assetsDirectory: string;
@@ -138,10 +139,7 @@ export function prepareContentExport(payload: unknown, format: ExportFormat, wid
         throw new Error(`batches[${index}].recordCount 超出归档记录范围。`);
       }
       const { recordCount } = batch;
-      const number = batch.number === undefined ? Math.max(1, previousNumber + 1) : batch.number;
-      if (!Number.isSafeInteger(number) || number <= previousNumber) {
-        throw new Error(`batches[${index}].number 必须是递增的非负整数。`);
-      }
+      const number = archiveBatchNumber(batch.number, previousNumber, index);
       groups.push({ batch: { number, recordCount, finishedAt: formattedDate(timestamp(batch.finishedAt)),
         incomplete: batch.complete === false, imported: batch.origin === "telegram_desktop_html" },
       records: records.slice(offset, offset + recordCount) });
@@ -175,7 +173,8 @@ export function prepareContentExport(payload: unknown, format: ExportFormat, wid
       });
       if (!imageFiles.length && (requireImages || !row.text.trim())) { skipped += 1; continue; }
       exported += 1;
-      posts.push({ text: row.text, date: formattedDate(timestamp), imageFiles, timestamp, sourceIndex: index });
+      const id = typeof row.id === "string" && archiveRecordId.test(row.id) ? row.id : undefined;
+      posts.push({ id, text: row.text, date: formattedDate(timestamp), imageFiles, timestamp, sourceIndex: index });
     }
     if (posts.length) sections.push({ batch, posts });
   }
@@ -195,5 +194,5 @@ export async function writeContentExport(options: ContentExportTarget, content: 
   await mkdir(dirname(options.output), { recursive: true });
   if (assets.length) await mkdir(options.assetsDirectory, { recursive: true });
   for (const asset of assets) await writeFile(resolve(options.assetsDirectory, asset.fileName), asset.bytes);
-  await writeFile(options.output, content, "utf8");
+  await replaceArchiveFile(options.output, (file) => file.writeFile(content, "utf8"));
 }

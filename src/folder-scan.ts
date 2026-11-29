@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { Message, TelegramClient } from "@mtcute/node";
 import { loadConfig } from "./config.js";
 import { loadEnvironment } from "./env.js";
+import { acquireArchiveLock, readArchive, replaceArchiveFile, type ScanError } from "./scan-archive.js";
 import { collectDialogsWithState, createTelegramClient, startTelegramClient, type CollectedDialog } from "./telegram.js";
 import { iterPosts, readScanOptions, selectChannels, type ScanOptions } from "./weight-scan.js";
 
@@ -12,21 +12,6 @@ type ImageReference = { messageId: number; fileId: string; mimeType: string; fil
 type Source = { channelId: number; channelTitle: string; messageIds: number[]; links: string[]; date: string };
 type Content = { id: string; text: string; sources: Source[]; images: ImageReference[] };
 type ExportImage = { messageId: number; mimeType: string; byteLength: number; sha256: string; base64: string };
-type ScanError = { channelId: number; messageId?: number; error: string };
-type ScanBatch = {
-  folder: string;
-  startedAt: string;
-  finishedAt: string;
-  range: { limitPerChannel: number; since: string | null };
-  recordCount: number;
-  complete: boolean;
-};
-type Archive = Omit<ScanBatch, "recordCount"> & {
-  schemaVersion: number;
-  records: Array<{ id: string }>;
-  batches?: ScanBatch[];
-  errors: ScanError[];
-};
 
 export function normalizedText(text: string): string {
   return text.normalize("NFKC").replace(/\s+/g, " ").trim();
@@ -55,23 +40,6 @@ function imageReference(message: Message): ImageReference | undefined {
 
 function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 
-async function readArchive(path: string): Promise<Archive | undefined> {
-  try {
-    const archive = JSON.parse(await readFile(path, "utf8")) as Archive;
-    if (archive?.schemaVersion !== 1 || !Array.isArray(archive.records)
-      || !archive.records.every((row) => typeof row?.id === "string") || !Array.isArray(archive.errors)
-      || (archive.batches !== undefined && (!Array.isArray(archive.batches)
-        || !archive.batches.every((batch) => Number.isSafeInteger(batch?.recordCount) && batch.recordCount > 0)
-        || archive.batches.reduce((count, batch) => count + batch.recordCount, 0) !== archive.records.length))) {
-      throw new Error("记录或批次格式不符合 scan 归档。");
-    }
-    return archive;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw new Error(`无法读取已有归档 ${path}：${errorText(error)}`, { cause: error });
-  }
-}
-
 async function readImage(client: TelegramClient, image: ImageReference, byteLimit: number, timeoutMs: number): Promise<ExportImage> {
   if (image.fileSize !== undefined && image.fileSize > byteLimit) throw new Error("图片超过配置的大小限制。");
   const chunks: Uint8Array[] = [];
@@ -87,18 +55,16 @@ async function readImage(client: TelegramClient, image: ImageReference, byteLimi
 }
 
 export async function exportFolderContents(client: TelegramClient, channels: CollectedDialog[], options: ExportOptions): Promise<void> {
-  await mkdir(dirname(options.exportFile), { recursive: true });
-  const lockPath = `${options.exportFile}.lock`;
-  const lock = await open(lockPath, "wx").catch(() => { throw new Error(`输出文件已锁定或无法写入：${lockPath}`); });
   const startedAt = new Date().toISOString();
+  const releaseLock = await acquireArchiveLock(options.exportFile, startedAt);
   const stats = { channels: channels.length, channelsCompleted: 0, messagesRead: 0, postsRead: 0,
     videosSkipped: 0, unsupportedMessagesSkipped: 0, uniquePosts: 0, duplicatesRemoved: 0, archivedPostsSkipped: 0, imagesExported: 0 };
   const records = new Map<string, Content>();
   const errors: ScanError[] = [];
   try {
-    await lock.writeFile(JSON.stringify({ pid: process.pid, startedAt }));
     const archive = await readArchive(options.exportFile);
     const archivedIds = new Set(archive?.records.map(({ id }) => id));
+    for (const id of archive?.deletedRecordIds ?? []) archivedIds.add(id);
     // Finish text deduplication across all channels before downloading retained images.
     for (const channel of channels) {
       try {
@@ -141,59 +107,50 @@ export async function exportFolderContents(client: TelegramClient, channels: Col
       const { folder, startedAt, finishedAt, range, complete } = archive;
       batches.push({ folder, startedAt, finishedAt, range, complete, recordCount: archive.records.length });
     }
-    const temporary = `${options.exportFile}.${process.pid}.tmp`;
-    const file = await open(temporary, "wx");
-    try {
-      try {
-        const header = { schemaVersion: 1, stage: "collected", nextStep: "awaiting_user", folder: options.folder, startedAt, range,
-          deduplication: { method: "normalized_text", normalization: "NFKC and collapsed whitespace", imagesCompared: false, emptyText: "keep_each_post", retainedImages: "first_occurrence" } };
-        await file.writeFile(`${JSON.stringify(header, null, 2).slice(0, -2)},\n  "records": [`);
-        const writeRecord = (row: object, separator: string) => file.writeFile(`${separator}${JSON.stringify(row, null, 2).replace(/^/gm, "    ")}`);
-        let archivedWritten = 0;
-        if (archive) {
-          for (const batch of batches) {
-            for (let index = 0; index < batch.recordCount; index += 1) {
-              await writeRecord(archive.records[archivedWritten], index ? ",\n" : archivedWritten ? ",\n\n" : "\n");
-              archivedWritten += 1;
-            }
+    await replaceArchiveFile(options.exportFile, async (file) => {
+      const header = { schemaVersion: 1, stage: "collected", nextStep: "awaiting_user", folder: options.folder, startedAt, range,
+        deduplication: { method: "normalized_text", normalization: "NFKC and collapsed whitespace", imagesCompared: false, emptyText: "keep_each_post", retainedImages: "first_occurrence" } };
+      await file.writeFile(`${JSON.stringify(header, null, 2).slice(0, -2)},\n  "records": [`);
+      const writeRecord = (row: object, separator: string) => file.writeFile(`${separator}${JSON.stringify(row, null, 2).replace(/^/gm, "    ")}`);
+      let archivedWritten = 0;
+      if (archive) {
+        for (const batch of batches) {
+          for (let index = 0; index < batch.recordCount; index += 1) {
+            await writeRecord(archive.records[archivedWritten], index ? ",\n" : archivedWritten ? ",\n\n" : "\n");
+            archivedWritten += 1;
           }
         }
-        let written = 0;
-        for (const record of records.values()) {
-          const images: ExportImage[] = [];
-          const imageErrors: Array<{ messageId: number; error: string }> = [];
-          let bytes = 0;
-          for (const image of record.images) {
-            try {
-              const exported = await readImage(client, image, Math.min(options.maxImageBytes, options.maxAlbumBytes - bytes), options.downloadTimeoutMs);
-              bytes += exported.byteLength;
-              images.push(exported);
-              stats.imagesExported += 1;
-            } catch (error) {
-              const row = { messageId: image.messageId, error: errorText(error) };
-              imageErrors.push(row);
-              errors.push({ channelId: record.sources[0].channelId, ...row });
-            }
+      }
+      let written = 0;
+      for (const record of records.values()) {
+        const images: ExportImage[] = [];
+        const imageErrors: Array<{ messageId: number; error: string }> = [];
+        let bytes = 0;
+        for (const image of record.images) {
+          try {
+            const exported = await readImage(client, image, Math.min(options.maxImageBytes, options.maxAlbumBytes - bytes), options.downloadTimeoutMs);
+            bytes += exported.byteLength;
+            images.push(exported);
+            stats.imagesExported += 1;
+          } catch (error) {
+            const row = { messageId: image.messageId, error: errorText(error) };
+            imageErrors.push(row);
+            errors.push({ channelId: record.sources[0].channelId, ...row });
           }
-          const row = { id: record.id, text: record.text, sources: record.sources, images, imageErrors };
-          await writeRecord(row, written ? ",\n" : archivedWritten ? ",\n\n" : "\n");
-          written += 1;
-          if (written % 50 === 0 || written === records.size) console.log(`[导出] ${written}/${records.size} 条内容，${stats.imagesExported} 张图片。`);
         }
-        const finishedAt = new Date().toISOString();
-        batches.push({ folder: options.folder, startedAt, finishedAt, range, recordCount: written, complete: errors.length === 0 });
-        const tail = { complete: archive?.complete !== false && errors.length === 0, finishedAt, stats,
-          errors: [...(archive?.errors ?? []), ...errors], batches };
-        await file.writeFile(`\n  ],\n${JSON.stringify(tail, null, 2).slice(2)}\n`);
-        await file.sync();
-      } finally { await file.close(); }
-      await rename(temporary, options.exportFile);
-    } catch (error) {
-      await unlink(temporary).catch(() => {});
-      throw error;
-    }
+        const row = { id: record.id, text: record.text, sources: record.sources, images, imageErrors };
+        await writeRecord(row, written ? ",\n" : archivedWritten ? ",\n\n" : "\n");
+        written += 1;
+        if (written % 50 === 0 || written === records.size) console.log(`[导出] ${written}/${records.size} 条内容，${stats.imagesExported} 张图片。`);
+      }
+      const finishedAt = new Date().toISOString();
+      batches.push({ folder: options.folder, startedAt, finishedAt, range, recordCount: written, complete: errors.length === 0 });
+      const tail = { complete: archive?.complete !== false && errors.length === 0, finishedAt, stats,
+        errors: [...(archive?.errors ?? []), ...errors], batches, deletedRecordIds: archive?.deletedRecordIds };
+      await file.writeFile(`\n  ],\n${JSON.stringify(tail, null, 2).slice(2)}\n`);
+    });
   } finally {
-    try { await lock.close(); } finally { await unlink(lockPath); }
+    await releaseLock();
   }
   console.log(`已输出：${options.exportFile}；新增 ${stats.uniquePosts} 条，跳过已归档 ${stats.archivedPostsSkipped} 条，本次重复 ${stats.duplicatesRemoved} 条，新增图片 ${stats.imagesExported} 张，错误 ${errors.length} 条。`);
   if (errors.length) throw new Error("采集或图片下载有失败，已保留 JSON 部分结果（complete=false）；未执行后续分析。");

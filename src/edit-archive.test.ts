@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { Message, TelegramClient } from "@mtcute/node";
+import { startArchiveEditor } from "./edit-archive.js";
+import { exportFolderContents, readExportOptions } from "./folder-scan.js";
+import { acquireArchiveLock, readArchive } from "./scan-archive.js";
+import type { CollectedDialog } from "./telegram.js";
+
+const recordId = (text: string) => createHash("sha256").update(`text:${text}`).digest("hex");
+const image = { mimeType: "image/png", base64: "AQID" };
+const date = "2026-11-29T00:00:00Z";
+const record = (text: string) => ({ id: recordId(text), text, images: [image], sources: [{ date }] });
+
+test("loopback editor authorizes deletion, updates the static page, and keeps surviving batch numbers", async () => {
+  const root = await mkdtemp(join(tmpdir(), "telegram-edit-test-"));
+  const options = { input: join(root, "archive.json"), output: join(root, "archive.html"), assetsDirectory: join(root, "images"), requireImages: false };
+  let editor: Awaited<ReturnType<typeof startArchiveEditor>> | undefined;
+  try {
+    await writeFile(options.input, JSON.stringify({
+      schemaVersion: 1, folder: "test", complete: true, errors: [],
+      records: ["首批保留", "待删除内容", "后批保留"].map(record),
+      batches: [{ number: 0, recordCount: 1 }, { recordCount: 1 }, { recordCount: 1 }],
+    }));
+    editor = await startArchiveEditor(options);
+    assert.match(editor.url, /^http:\/\/127\.0\.0\.1:/);
+    const initial = await fetch(editor.url).then((result) => result.text());
+    assert.equal((initial.match(/class="delete-post"/g) ?? []).length, 3);
+    const token = initial.match(/name="archive-edit-token" content="([^"]+)"/)?.[1];
+    assert.ok(token);
+    const origin = new URL(editor.url).origin;
+    const id = recordId("待删除内容");
+    const target = new URL(`api/records/${id}`, editor.url);
+    const headers = { Origin: origin, "X-Archive-Token": token };
+    assert.equal((await fetch(target, { method: "DELETE", headers: { ...headers, Origin: "http://example.test" } })).status, 403);
+    assert.equal((await fetch(target, { method: "DELETE", headers: { Origin: origin } })).status, 403);
+    const release = await acquireArchiveLock(options.input);
+    try {
+      assert.equal((await fetch(target, { method: "DELETE", headers })).status, 409);
+    } finally { await release(); }
+
+    const response = await fetch(target, { method: "DELETE", headers });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {});
+    const snapshot = await readArchive(options.input);
+    assert.deepEqual(snapshot?.records.map(({ id }) => id), [recordId("首批保留"), recordId("后批保留")]);
+    assert.deepEqual(snapshot?.batches?.map(({ number, recordCount }) => [number, recordCount]), [[0, 1], [2, 1]]);
+    assert.deepEqual(snapshot?.deletedRecordIds, [id]);
+    const html = await readFile(options.output, "utf8");
+    assert.doesNotMatch(html, /待删除内容|id="batch-1"|<meta name="archive-edit-token"/);
+    assert.match(html, /id="batch-2"/);
+    const updatedView = await fetch(editor.url).then((result) => result.text());
+    assert.doesNotMatch(updatedView, /待删除内容/);
+    const asset = updatedView.match(/<img src="(\/assets\/[^"]+)"/)?.[1];
+    assert.ok(asset);
+    const resource = await fetch(new URL(asset, editor.url));
+    assert.equal(resource.status, 200);
+    assert.deepEqual(Buffer.from(await resource.arrayBuffer()), Buffer.from(image.base64, "base64"));
+
+    const messages = ["待删除内容", "新消息"].map((text, index) => ({ id: 10 - index, text, media: null, isService: false,
+      groupedIdUnique: null, date: new Date(date), link: "" }) as unknown as Message);
+    const client = { iterHistory: async function* () { yield* messages; } } as unknown as TelegramClient;
+    const channel = { info: { id: 1, title: "test", inputPeer: { channelId: 1 } } } as unknown as CollectedDialog;
+    await exportFolderContents(client, [channel], { ...readExportOptions([], { TELEGRAM_SCAN_FOLDER: "test" }), exportFile: options.input });
+    const afterScan = await readArchive(options.input);
+    assert.deepEqual(afterScan?.deletedRecordIds, [id]);
+    assert.deepEqual(afterScan?.records.map(({ id }) => id), [recordId("首批保留"), recordId("后批保留"), recordId("新消息")]);
+    const afterScanView = await fetch(editor.url).then((result) => result.text());
+    assert.match(afterScanView, /id="batch-3"/);
+    assert.doesNotMatch(afterScanView, /待删除内容/);
+  } finally {
+    if (editor) await new Promise<void>((done) => editor!.server.close(() => done()));
+    for (const entry of await readdir(root, { withFileTypes: true })) {
+      const path = join(root, entry.name);
+      if (entry.isDirectory()) {
+        for (const file of await readdir(path)) await unlink(join(path, file));
+        await rmdir(path);
+      } else {
+        await unlink(path);
+      }
+    }
+    await rmdir(root);
+  }
+});

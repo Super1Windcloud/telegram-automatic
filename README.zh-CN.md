@@ -128,6 +128,8 @@ npm run json-to-html -- --input weight-scan/folder-content.json --output weight-
 
 命令行参数与 Markdown 转换一致，路径、宽度、过滤、时区和排序可在 `.env` 中通过 `TELEGRAM_HTML_*` 配置，示例见 `.env.example`。
 
+执行 `npm run edit-archive`，打开终端显示的本机地址，点击消息旁的「删除」并确认。操作会更新本地 JSON 和 HTML，后续扫描会跳过相同记录 ID。
+
 ## 验证
 
 ```powershell
