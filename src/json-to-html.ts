@@ -44,10 +44,14 @@ const styles = `
     top: 0;
     align-self: start;
     z-index: 1;
+    display: flex;
+    flex-direction: column;
+    max-height: 100vh;
     padding: 16px;
     border-right: 1px solid var(--line);
     background: var(--surface);
   }
+  .batch-nav h1 { margin-bottom: 12px; font-size: 20px; }
   .batch-nav-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .batch-nav-header h2 { margin: 0; font-size: 15px; }
   .batch-arrows:not([hidden]) { display: flex; gap: 4px; }
@@ -64,7 +68,7 @@ const styles = `
   }
   .batch-arrows button:disabled { opacity: .45; cursor: default; }
   .batch-arrows button:not(:disabled):hover, .batch-links a:hover, .batch-links a[aria-current] { background: var(--fill); }
-  .batch-links { list-style: none; padding: 0; margin: 8px 0 0; overflow: auto; max-height: calc(100vh - 88px); }
+  .batch-links { list-style: none; padding: 0; margin: 8px 0 0; min-height: 0; overflow: auto; }
   .batch-links a { display: block; padding: 6px 8px; border-radius: 4px; color: var(--text); text-decoration: none; }
   .batch-links a[aria-current] { color: var(--accent); font-weight: 600; }
   .batch-links time, .batch-links .unknown-date { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
@@ -94,15 +98,24 @@ const styles = `
     main { padding-inline: 16px; }
   }
   @media (max-width: 760px) {
-    .archive.with-navigation { --batch-offset: 76px; }
+    .archive.with-navigation { --batch-offset: 104px; }
     .with-navigation .archive-body { display: block; }
     .batch-nav {
-      display: flex;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
       align-items: center;
-      gap: 8px;
+      gap: 4px 8px;
       padding: 6px 16px;
       border-right: 0;
       border-bottom: 1px solid var(--line);
+    }
+    .batch-nav h1 {
+      grid-column: 1 / -1;
+      margin: 0;
+      font-size: 17px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .batch-nav-header h2 { display: none; }
     .batch-links { display: flex; min-width: 0; margin: 0; white-space: nowrap; }
@@ -186,6 +199,7 @@ ${[gallery, caption].filter(Boolean).join("\n")}
   const batches = content.sections.flatMap(({ batch }) => batch ? [batch] : []);
   const hasNavigation = batches.length > 1;
   const navigation = hasNavigation ? `<nav class="batch-nav" aria-label="采集批次导航">
+<h1>${title}</h1>
 <div class="batch-nav-header">
   <h2>采集批次</h2>
   <div class="batch-arrows" hidden>
@@ -215,17 +229,19 @@ ${styles}</style>
 </head>
 <body>
 <div class="archive${hasNavigation ? " with-navigation" : ""}">
+<div class="archive-body">
+${navigation}
+<div>
 <header class="archive-header">
-<h1>${title}</h1>
+${hasNavigation ? "" : `<h1>${title}</h1>`}
 <p class="archive-meta">显示 ${content.exported} / ${content.recordCount} 条 · ${content.imageCount} 张图片 · ${content.hasBatches ? "批次内排序：" : ""}${content.orderLabel}</p>
 ${finishedAt}
 ${notice}
 </header>
-<div class="archive-body">
-${navigation}
 <main>
 ${sections.join("\n") || '<p class="empty">没有可显示的消息。</p>'}
 </main>
+</div>
 </div>
 </div>
 ${hasNavigation ? `<script>${batchNavigationScript}</script>` : ""}

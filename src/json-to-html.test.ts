@@ -65,6 +65,8 @@ test("sidebar links jump to visible batch dividers and authorize only the embedd
   const { html } = renderContentHtml(payload);
   const navigation = html.match(/<nav class="batch-nav"[\s\S]+?<\/nav>/)?.[0];
   assert.ok(navigation);
+  assert.match(navigation, /^<nav[^>]*>\n<h1>Telegram · 消息内容<\/h1>/);
+  assert.equal((html.match(/<h1>/g) ?? []).length, 1);
   assert.deepEqual([...navigation.matchAll(/href="#(batch-\d+)"/g)].map((match) => match[1]), ["batch-1", "batch-3"]);
   assert.deepEqual([...html.matchAll(/<section class="batch" id="([^"]+)"/g)].map((match) => match[1]), ["batch-1", "batch-3"]);
   assert.match(navigation, /<time>2026-11-16 00:00:00<\/time>/);
@@ -76,6 +78,7 @@ test("sidebar links jump to visible batch dividers and authorize only the embedd
 
   const singleBatch = renderContentHtml({ records: payload.records.slice(0, 1), batches: [payload.batches[0]] }).html;
   assert.doesNotMatch(singleBatch, /<nav|<script>|script-src/);
+  assert.match(singleBatch, /<header class="archive-header">\n<h1>Telegram · 消息内容<\/h1>/);
 });
 
 test("HTML writes relative URL-encoded image links and downloads the SVG original", async () => {

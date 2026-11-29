@@ -17,7 +17,7 @@ run script *args:
 
 # Collect Telegram content and generate HTML using the configured paths.
 scan:
-    @npm run scan
+    @npm run scan &&  npm run mark-read
 
 # Collect JSON. Accepts scan flags such as --dry-run or --folder.
 scan-only *args:
