@@ -23,6 +23,7 @@
     "scan-folder-weight": "tsx index.ts scan-folder-weight",
     "scan": "tsx index.ts scan && tsx index.ts json-to-html",
     "message-stats": "tsx index.ts message-stats",
+    "mark-read": "tsx index.ts mark-read",
     "test:message-stats": "tsx --test src/message-stats.test.ts",
     "json-to-markdown": "tsx index.ts json-to-markdown",
     "json-to-html": "tsx index.ts json-to-html",

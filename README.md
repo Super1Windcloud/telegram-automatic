@@ -75,6 +75,7 @@ npm run clear-private-folder -- --dry-run
 npm run purge-deleted-users
 npm run scan -- --dry-run
 npm run message-stats
+npm run mark-read -- --dry-run
 npm run json-to-markdown
 npm run json-to-html
 npm run run
@@ -95,6 +96,7 @@ Command summary:
 - `purge-deleted-users`: delete dialogs for accounts that are already deleted or deactivated
 - `scan`: collect and deduplicate folder content, export JSON, then stop; `scan-folder-weight` is a compatibility alias
 - `message-stats`: report the total history message count and individual channel counts for `TELEGRAM_SCAN_FOLDER`
+- `mark-read`: mark channels in the selected Telegram folder as read and verify the resulting unread counts
 - `json-to-markdown`: convert exported JSON text and images to Markdown locally, rendering extracted image files with publication dates and without source links
 - `json-to-html`: convert the same archive to a browser-ready HTML timeline
 - `run`: execute the full workflow; skips reclassification if a classified file already exists
@@ -169,6 +171,16 @@ Channels are queried separately, so results are not an atomic snapshot; `queried
 ```powershell
 npm run test:message-stats
 ```
+
+## Mark channels as read
+
+```powershell
+npm run mark-read -- --dry-run
+npm run mark-read
+npm run mark-read -- --folder 小姐 --through -1001234567890:12345
+```
+
+The command defaults to `TELEGRAM_SCAN_FOLDER`. It captures the latest message ID in each selected channel and marks history through that point as read. The console shows the unread count before and after verification. Preview the scope with `--dry-run`. Repeat `--through <channel ID>:<message ID>` to select specific channels and preserve unread messages beyond each specified boundary.
 
 ## JSON content to Markdown
 

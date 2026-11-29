@@ -63,6 +63,16 @@ npm run message-stats -- --folder 小姐 --output weight-scan/message-stats.json
 
 各频道分别查询并记录 `queriedAt`，不保证同一时刻的原子快照。失败频道的 `messageCount` 为 null，整体 `totalMessages` 也为 null，已成功统计的数量放在 `knownTotalMessages`；保存 `complete: false` 的部分报告并返回非零状态。空文件夹输出 0。
 
+## 频道标为已读
+
+```powershell
+npm run mark-read -- --dry-run
+npm run mark-read
+npm run mark-read -- --folder 小姐 --through -1001234567890:12345
+```
+
+默认处理 `TELEGRAM_SCAN_FOLDER` 中的频道，将各频道读到命令开始时获取的最新消息 ID，并回查未读数。先用 `--dry-run` 预览范围。可重复传入 `--through <频道ID>:<消息ID>`，只处理指定频道并保留各自上限之后的未读消息。
+
 ## JSON 图文转换为 Markdown
 
 ```powershell
