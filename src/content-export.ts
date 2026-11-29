@@ -94,7 +94,7 @@ export function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-function imageAsset(value: unknown, context: string): Asset {
+export function imageAsset(value: unknown, context: string): Asset {
   if (!value || typeof value !== "object" || !("base64" in value) || typeof value.base64 !== "string"
     || !("mimeType" in value) || typeof value.mimeType !== "string") throw new Error(`${context} 缺少 base64 或 mimeType。`);
   const extensions: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",

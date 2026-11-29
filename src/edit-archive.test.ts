@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { Message, TelegramClient } from "@mtcute/node";
 import { startArchiveEditor } from "./edit-archive.js";
 import { exportFolderContents, readExportOptions } from "./folder-scan.js";
+import { writeContentHtml } from "./json-to-html.js";
 import { acquireArchiveLock, readArchive } from "./scan-archive.js";
 import type { CollectedDialog } from "./telegram.js";
 
@@ -14,17 +15,27 @@ const recordId = (text: string) => createHash("sha256").update(`text:${text}`).d
 const image = { mimeType: "image/png", base64: "AQID" };
 const date = "2026-11-29T00:00:00Z";
 const record = (text: string) => ({ id: recordId(text), text, images: [image], sources: [{ date }] });
+const imageName = (base64: string, extension: string) => `${createHash("sha256").update(Buffer.from(base64, "base64")).digest("hex")}.${extension}`;
 
 test("loopback editor authorizes single and bulk deletion, updates the static page, and keeps surviving batch numbers", async () => {
   const root = await mkdtemp(join(tmpdir(), "telegram-edit-test-"));
   const options = { input: join(root, "archive.json"), output: join(root, "archive.html"), assetsDirectory: join(root, "images"), requireImages: false };
   let editor: Awaited<ReturnType<typeof startArchiveEditor>> | undefined;
   try {
-    await writeFile(options.input, JSON.stringify({
+    const deletedPng = { mimeType: "image/png", base64: "BAUG" };
+    const deletedJpg = { mimeType: "image/jpeg", base64: "BwgJ" };
+    const payload = {
       schemaVersion: 1, folder: "test", complete: true, errors: [],
-      records: ["首批保留", "待删除内容", "后批保留"].map(record),
+      records: [record("首批保留"), { ...record("待删除内容"), images: [image, deletedPng, deletedJpg] }, record("后批保留")],
       batches: [{ number: 0, recordCount: 1 }, { recordCount: 1 }, { recordCount: 1 }],
-    }));
+    };
+    await writeFile(options.input, JSON.stringify(payload));
+    await writeContentHtml(payload, options);
+    const historicalAsset = imageName("CgsM", "jpg");
+    const sharedAsset = imageName(image.base64, "png");
+    await writeFile(join(options.assetsDirectory, historicalAsset), Buffer.from("CgsM", "base64"));
+    const initialAssets = [sharedAsset, historicalAsset, imageName(deletedPng.base64, "png"), imageName(deletedJpg.base64, "jpg")].sort();
+    assert.deepEqual((await readdir(options.assetsDirectory)).sort(), initialAssets);
     editor = await startArchiveEditor(options, 0);
     assert.match(editor.url, /^http:\/\/127\.0\.0\.1:/);
     const initial = await fetch(editor.url).then((result) => result.text());
@@ -45,6 +56,7 @@ test("loopback editor authorizes single and bulk deletion, updates the static pa
     try {
       assert.equal((await fetch(target, { method: "DELETE", headers })).status, 409);
     } finally { await release(); }
+    assert.deepEqual((await readdir(options.assetsDirectory)).sort(), initialAssets);
 
     const response = await fetch(target, { method: "DELETE", headers });
     assert.equal(response.status, 200);
@@ -53,6 +65,7 @@ test("loopback editor authorizes single and bulk deletion, updates the static pa
     assert.deepEqual(snapshot?.records.map(({ id }) => id), [recordId("首批保留"), recordId("后批保留")]);
     assert.deepEqual(snapshot?.batches?.map(({ number, recordCount }) => [number, recordCount]), [[0, 1], [2, 1]]);
     assert.deepEqual(snapshot?.deletedRecordIds, [id]);
+    assert.deepEqual((await readdir(options.assetsDirectory)).sort(), [historicalAsset, sharedAsset].sort());
     const html = await readFile(options.output, "utf8");
     assert.doesNotMatch(html, /待删除内容|id="batch-1"|<meta name="archive-edit-token"/);
     assert.doesNotMatch(html, /class="select-post"/);
@@ -93,6 +106,17 @@ test("loopback editor authorizes single and bulk deletion, updates the static pa
     assert.deepEqual(afterBulk?.batches?.map(({ number, recordCount }) => [number, recordCount]), [[2, 1]]);
     assert.deepEqual(afterBulk?.deletedRecordIds, [id, first, last]);
     assert.equal((await bulk([first, last])).status, 200);
+    assert.deepEqual((await readdir(options.assetsDirectory)).sort(), [historicalAsset, sharedAsset].sort());
+
+    // Archives created before batch tracking still support deletions.
+    assert.ok(afterBulk);
+    delete afterBulk.batches;
+    await writeFile(options.input, JSON.stringify(afterBulk));
+    assert.equal((await bulk([recordId("后批保留")])).status, 200);
+    const emptyArchive = await readArchive(options.input);
+    assert.deepEqual(emptyArchive?.records, []);
+    assert.equal(emptyArchive?.batches, undefined);
+    assert.deepEqual(await readdir(options.assetsDirectory), [historicalAsset]);
   } finally {
     if (editor) await new Promise<void>((done) => editor!.server.close(() => done()));
     for (const entry of await readdir(root, { withFileTypes: true })) {

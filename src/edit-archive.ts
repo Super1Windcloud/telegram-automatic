@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { stat } from "node:fs/promises";
+import { stat, unlink } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { extname } from "node:path";
-import { contentAssetPrefix, readContentExportOptions, writeContentExport, type ContentExportTarget } from "./content-export.js";
+import { extname, resolve } from "node:path";
+import { contentAssetPrefix, imageAsset, readContentExportOptions, writeContentExport, type ContentExportTarget } from "./content-export.js";
 import { loadEnvironment } from "./env.js";
 import { renderContentHtml } from "./json-to-html.js";
 import { acquireArchiveLock, archiveBatchNumber, archiveRecordId, ArchiveLockedError, readArchive, writeArchive } from "./scan-archive.js";
@@ -50,8 +50,23 @@ async function deleteRecords(options: EditorOptions, ids: Set<string>) {
       const recordCount = batch.recordCount - (removed - removedBefore);
       return recordCount ? [{ ...batch, number, recordCount }] : [];
     });
-    const updated = { ...archive, records, batches, deletedRecordIds: [...deleted] };
+    const updated = { ...archive, records, deletedRecordIds: [...deleted] };
+    if (batches) updated.batches = batches;
     const result = renderArchive(updated, options, contentAssetPrefix(options, "html"));
+    const retainedAssets = new Set(result.assets.map(({ fileName }) => fileName));
+    const removedAssets = new Set<string>();
+    for (const index of removedIndexes) {
+      const row = archive.records[index];
+      if (!("images" in row) || !Array.isArray(row.images)) continue;
+      for (const [imageIndex, image] of row.images.entries()) {
+        try {
+          const { fileName } = imageAsset(image, `records[${index}].images[${imageIndex}]`);
+          if (!retainedAssets.has(fileName)) removedAssets.add(fileName);
+        } catch {
+          // Invalid images cannot be mapped safely to an exported file.
+        }
+      }
+    }
     await writeArchive(options.input, updated);
     try {
       await writeContentExport(options, result.html, result.assets);
@@ -59,7 +74,18 @@ async function deleteRecords(options: EditorOptions, ids: Set<string>) {
       console.error("静态 HTML 刷新失败：", error);
       return { found: true, warning: "消息已从归档删除。请用 npm run json-to-html 刷新静态页面。" };
     }
-    return { found: true };
+    let failures = 0;
+    for (const fileName of removedAssets) {
+      try {
+        await unlink(resolve(options.assetsDirectory, fileName));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        failures += 1;
+        console.error("归档图片清理失败：", error);
+      }
+    }
+    const warning = failures ? `消息已从归档删除，另有 ${failures} 个图片文件清理失败。` : undefined;
+    return { found: true, warning };
   } finally { await release(); }
 }
 

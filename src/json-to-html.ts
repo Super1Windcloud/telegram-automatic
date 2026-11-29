@@ -450,7 +450,7 @@ const archiveDeleteScript = `
     }
     if (deleting || !ids.length) return;
     const selection = description ?? (ids.length === 1 ? "这条消息" : "选中的 " + ids.length + " 条消息");
-    if (!confirm("从本地归档删除" + selection + "？之后的扫描也会跳过相同记录。")) return;
+    if (!confirm("从本地归档删除" + selection + "？失去全部归档引用的图片文件也会删除。之后的扫描会跳过相同记录。")) return;
     try {
       setDeleting(true);
       const response = await fetch("/api/records", {
