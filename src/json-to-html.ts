@@ -461,6 +461,10 @@ const archiveDeleteScript = `
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       if (result.warning) alert(result.warning);
+      const url = new URL(location.href);
+      url.hash = "";
+      history.replaceState(history.state, "", url);
+      scrollTo(0, 0);
       location.reload();
     } catch (error) {
       setDeleting(false);
