@@ -2,6 +2,18 @@
 
 Telegram 会话导出、文件夹整理与频道内容采集工具。完整配置说明见 [English README](README.md)。
 
+## Just 快捷命令
+
+运行 `just` 查看命令。Windows 下使用 PowerShell 7.4 或更高版本执行这些命令。用 `just scan` 执行配置好的扫描和 HTML 导出，或用 `just scan-only --dry-run` 预览频道。采集参数也可以传给 `just scan-only`。
+
+```powershell
+just mark-read --dry-run
+just json-to-html
+just run test:weight-scan
+```
+
+`just run <脚本名> [参数...]` 可以执行 `package.json` 中任意 npm 脚本。
+
 ## 第一阶段：采集、文字去重、导出 JSON
 
 `scan` 先遍历指定文件夹内所有频道，按文字内容跨频道去重，再下载保留内容的图片，输出一个格式化 JSON 文件后结束，等待用户指定下一步。此阶段不调用模型，不执行 OCR、摘要或体重筛选，也不需要模型 API Key。

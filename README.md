@@ -104,6 +104,18 @@ Command summary:
 `npm run sync-folders` is kept as an alias for `npm run run`.
 `npm run stats` and `npm run overlaps` are short aliases for the folder stats and folder overlap exports.
 
+### Just shortcuts
+
+Run `just` to list recipes. On Windows, recipes use PowerShell 7.4 or later. `just scan` runs the configured scan and HTML export. Use `just scan-only --dry-run` to preview the channels or pass other scan flags to the collector.
+
+```powershell
+just mark-read --dry-run
+just json-to-html
+just run test:weight-scan
+```
+
+Use `just run <script> [args...]` for any npm script in `package.json`.
+
 ## Folder content scan
 
 `scan` is a collection-only stage. It scans all selected channels first, deduplicates by message text across the entire folder, then downloads retained images and writes one formatted JSON file. It stops after export and waits for the user to specify the next step. It does not call a model, OCR images, summarize text or filter by weight. No model API key is required for this stage. `scan-folder-weight` is retained as an alias with the same collection-only behavior.
