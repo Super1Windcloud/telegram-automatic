@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { stat } from "node:fs/promises";
-import { createServer, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname } from "node:path";
 import { contentAssetPrefix, readContentExportOptions, writeContentExport, type ContentExportTarget } from "./content-export.js";
 import { loadEnvironment } from "./env.js";
 import { renderContentHtml } from "./json-to-html.js";
-import { acquireArchiveLock, archiveBatchNumber, ArchiveLockedError, readArchive, writeArchive } from "./scan-archive.js";
+import { acquireArchiveLock, archiveBatchNumber, archiveRecordId, ArchiveLockedError, readArchive, writeArchive } from "./scan-archive.js";
 
 type EditorOptions = ContentExportTarget & { input: string };
 
@@ -17,27 +17,40 @@ function renderArchive(payload: unknown, options: EditorOptions, prefix: string,
   return renderContentHtml(payload, prefix, options.imageWidth, options.requireImages, options.timeZone, options.sortOrder, token);
 }
 
-async function deleteRecord(options: EditorOptions, id: string) {
+async function deleteRecords(options: EditorOptions, ids: Set<string>) {
   const release = await acquireArchiveLock(options.input);
   try {
     const archive = await readArchive(options.input);
     if (!archive) return { found: false };
-    const index = archive.records.findIndex((row) => row.id === id);
-    if (index === -1) return { found: archive.deletedRecordIds?.includes(id) ?? false };
-    if (archive.records.slice(index + 1).some((row) => row.id === id)) throw new Error("归档含重复记录 ID。");
+    const found = new Set<string>();
+    const removedIndexes: number[] = [];
+    const records = archive.records.filter((row, index) => {
+      if (!ids.has(row.id)) return true;
+      if (found.has(row.id)) throw new Error("归档含重复记录 ID。");
+      found.add(row.id);
+      removedIndexes.push(index);
+      return false;
+    });
+    const deleted = new Set(archive.deletedRecordIds);
+    for (const id of ids) {
+      if (!found.has(id) && !deleted.has(id)) return { found: false };
+      deleted.add(id);
+    }
+    if (!found.size) return { found: true };
 
     let offset = 0;
+    let removed = 0;
     let previousNumber = -1;
     const batches = archive.batches?.flatMap((batch, i) => {
       const number = archiveBatchNumber(batch.number, previousNumber, i);
       previousNumber = number;
-      const end = offset + batch.recordCount;
-      const recordCount = batch.recordCount - (index >= offset && index < end ? 1 : 0);
-      offset = end;
+      offset += batch.recordCount;
+      const removedBefore = removed;
+      while (removed < removedIndexes.length && removedIndexes[removed] < offset) removed += 1;
+      const recordCount = batch.recordCount - (removed - removedBefore);
       return recordCount ? [{ ...batch, number, recordCount }] : [];
     });
-    const records = archive.records.filter((_, i) => i !== index);
-    const updated = { ...archive, records, batches, deletedRecordIds: [...new Set([...(archive.deletedRecordIds ?? []), id])] };
+    const updated = { ...archive, records, batches, deletedRecordIds: [...deleted] };
     const result = renderArchive(updated, options, contentAssetPrefix(options, "html"));
     await writeArchive(options.input, updated);
     try {
@@ -48,6 +61,24 @@ async function deleteRecord(options: EditorOptions, id: string) {
     }
     return { found: true };
   } finally { await release(); }
+}
+
+async function readDeletionIds(request: IncomingMessage): Promise<Set<string> | undefined> {
+  const maxBytes = 1024 * 1024;
+  if (Number(request.headers["content-length"]) > maxBytes) return;
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    const bytes = Buffer.from(chunk);
+    size += bytes.length;
+    if (size > maxBytes) return;
+    chunks.push(bytes);
+  }
+  let body: unknown;
+  try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return; }
+  if (!body || typeof body !== "object" || !("ids" in body) || !Array.isArray(body.ids) || !body.ids.length
+    || !body.ids.every((id) => typeof id === "string" && archiveRecordId.test(id))) return;
+  return new Set(body.ids);
 }
 
 function reply(response: ServerResponse, status: number, data: Buffer | string, contentType: string): void {
@@ -105,17 +136,22 @@ export async function startArchiveEditor(options: EditorOptions) {
         }
       }
       const id = /^\/api\/records\/([0-9a-f]{64})$/.exec(path)?.[1];
-      if (request.method === "DELETE" && id) {
+      if (request.method === "DELETE" && (id || path === "/api/records")) {
         if (request.headers.origin !== origin.origin || request.headers["x-archive-token"] !== token) {
           json(response, 403, { error: "无效的本地删除请求。" });
           return;
         }
-        const result = await deleteRecord(options, id);
+        const ids = id ? new Set([id]) : await readDeletionIds(request);
+        if (!ids) {
+          json(response, 400, { error: "请选择要删除的有效消息。" });
+          return;
+        }
+        const result = await deleteRecords(options, ids);
         if (result.found) {
           cached = undefined;
           json(response, 200, { warning: result.warning });
         } else {
-          json(response, 404, { error: "归档中找不到这条消息。" });
+          json(response, 404, { error: "归档中找不到所选消息，请刷新后重试。" });
         }
         return;
       }
@@ -146,5 +182,5 @@ export async function editArchive(argv: string[]): Promise<void> {
   }
   await stat(options.input);
   const { url } = await startArchiveEditor(options);
-  console.log(`本地归档管理：${url}\n在浏览器中打开地址，点击消息旁的「删除」。Ctrl+C 停止服务。`);
+  console.log(`本地归档管理：${url}\n在浏览器中打开地址，可单条删除或勾选后批量删除。Ctrl+C 停止服务。`);
 }

@@ -105,7 +105,13 @@ const styles = `
   .date { margin: 0 0 6px; font-variant-numeric: tabular-nums; }
   .post-header { display: flex; align-items: start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
   .post-header .date { margin: 0; }
-  .delete-post {
+  .post-actions, .delete-toolbar { display: flex; align-items: center; gap: 6px; }
+  .post-actions { flex: none; }
+  .post-select { display: inline-flex; padding: 4px; cursor: pointer; }
+  .post-select input { margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .delete-toolbar { margin-top: 10px; }
+  .batch-nav .delete-toolbar { margin: 0 0 8px; }
+  .delete-post, .delete-selected, .clear-selection {
     flex: none;
     padding: 2px 8px;
     color: var(--muted);
@@ -116,8 +122,9 @@ const styles = `
     font-size: 12px;
     cursor: pointer;
   }
-  .delete-post:hover, .delete-post:focus-visible { color: var(--text); background: var(--fill); }
-  .delete-post:disabled { opacity: .6; cursor: wait; }
+  :is(.delete-post, .delete-selected, .clear-selection):not(:disabled):hover { color: var(--text); background: var(--fill); }
+  :is(.delete-post, .delete-selected, .clear-selection):focus-visible { outline: 2px solid var(--accent); }
+  :is(.delete-post, .delete-selected, .clear-selection):disabled { opacity: .6; cursor: default; }
   .photos { display: flex; flex-wrap: wrap; gap: 4px; }
   .photo {
     display: block;
@@ -135,8 +142,9 @@ const styles = `
     main { padding-inline: 16px; }
   }
   @media (max-width: 760px) {
-    .archive.with-navigation { --batch-offset: 132px; }
-    .archive.with-navigation.with-sort { --batch-offset: 172px; }
+    .archive.with-navigation { --batch-offset: calc(132px + var(--sort-offset, 0px) + var(--selection-offset, 0px)); }
+    .archive.with-navigation.with-sort { --sort-offset: 40px; }
+    .archive.with-navigation.with-selection { --selection-offset: 36px; }
     .with-navigation .archive-body { display: block; }
     .batch-nav {
       display: grid;
@@ -169,6 +177,7 @@ const styles = `
       padding-top: 4px;
       font-size: 12px;
     }
+    .batch-nav .delete-toolbar { grid-column: 1 / -1; margin: 0; }
     .batch-nav-header h2 { display: none; }
     .batch-links { display: flex; min-width: 0; margin: 0; white-space: nowrap; }
     .batch-links li { flex: 0 0 auto; }
@@ -249,20 +258,35 @@ const archiveSortScript = `
 
 const archiveDeleteScript = `
   const editToken = document.querySelector('meta[name="archive-edit-token"]')?.content;
-  document.addEventListener("click", async (event) => {
-    const button = event.target.closest(".delete-post");
-    if (!button || button.disabled) return;
+  const bulkDelete = document.querySelector(".delete-selected");
+  const clearSelection = document.querySelector(".clear-selection");
+  const selectedPosts = () => [...document.querySelectorAll(".select-post:checked")];
+  let deleting = false;
+
+  function updateSelection() {
+    if (!bulkDelete || deleting) return;
+    const count = selectedPosts().length;
+    bulkDelete.textContent = count ? "删除所选（" + count + "）" : "删除所选";
+    bulkDelete.disabled = clearSelection.disabled = count === 0;
+  }
+
+  async function deleteMessages(ids, button) {
     if (!editToken) {
       alert("请运行 npm run edit-archive，并打开终端显示的本地管理地址。");
       return;
     }
-    if (!confirm("从本地归档删除这条消息？之后的扫描也会跳过相同记录。")) return;
+    if (deleting || !ids.length) return;
+    const selection = ids.length === 1 ? "这条消息" : "选中的 " + ids.length + " 条消息";
+    if (!confirm("从本地归档删除" + selection + "？之后的扫描也会跳过相同记录。")) return;
+    deleting = true;
     button.disabled = true;
+    const label = button.textContent;
     button.textContent = "删除中";
     try {
-      const response = await fetch("/api/records/" + button.dataset.recordId, {
+      const response = await fetch("/api/records", {
         method: "DELETE",
-        headers: { "X-Archive-Token": editToken },
+        headers: { "Content-Type": "application/json", "X-Archive-Token": editToken },
+        body: JSON.stringify({ ids }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
@@ -270,10 +294,29 @@ const archiveDeleteScript = `
       location.reload();
     } catch (error) {
       alert(error.message || "本地删除失败。");
-      button.textContent = "删除";
+      deleting = false;
+      button.textContent = label;
       button.disabled = false;
+      updateSelection();
     }
+  }
+
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest(".delete-post");
+    if (button && !button.disabled) void deleteMessages([button.dataset.recordId], button);
   });
+  bulkDelete?.addEventListener("click", () => {
+    void deleteMessages(selectedPosts().map((input) => input.value), bulkDelete);
+  });
+  clearSelection?.addEventListener("click", () => {
+    if (deleting) return;
+    for (const input of selectedPosts()) input.checked = false;
+    updateSelection();
+  });
+  document.addEventListener("change", (event) => {
+    if (event.target.matches(".select-post")) updateSelection();
+  });
+  updateSelection();
 `;
 
 export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", width?: number, requireImages?: boolean,
@@ -282,6 +325,11 @@ export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", w
   const title = `${escapeHtml(content.folder)} · 消息内容`;
   const canSort = content.sections.some(({ posts }) => posts.length > 1);
   const hasDeleteButtons = content.sections.some(({ posts }) => posts.some(({ id }) => id));
+  const canSelect = Boolean(editToken) && hasDeleteButtons;
+  const deleteToolbar = canSelect ? `<div class="delete-toolbar">
+  <button class="delete-selected" type="button" disabled>删除所选</button>
+  <button class="clear-selection" type="button" disabled>清空选择</button>
+</div>` : "";
   const sortControl = canSort ? `<label class="archive-sort" hidden>
   <span>${content.hasBatches ? "批次内排序" : "排序"}</span>
   <select id="archive-sort">
@@ -305,7 +353,10 @@ ${Object.entries(sortOrderLabels).map(([value, label]) =>
       const gallery = images.length ? `<div class="photos">\n${images.join("\n")}\n</div>` : "";
       const caption = text.trim() ? `<p class="caption">${escapeHtml(text)}</p>` : "";
       const dateLine = `<p class="date">发布日期：${escapeHtml(date ?? "未知")}</p>`;
-      const postHeader = id ? `<div class="post-header">${dateLine}<button class="delete-post" type="button" data-record-id="${id}" aria-label="删除此条消息">删除</button></div>` : dateLine;
+      const checkbox = canSelect && id
+        ? `<label class="post-select"><input class="select-post" type="checkbox" value="${id}" aria-label="选择此条消息"></label>`
+        : "";
+      const postHeader = id ? `<div class="post-header">${dateLine}<div class="post-actions">${checkbox}<button class="delete-post" type="button" data-record-id="${id}" aria-label="删除此条消息">删除</button></div></div>` : dateLine;
       return `<article${canSort ? ` data-source-index="${sourceIndex}" data-published-at="${timestamp ?? ""}"` : ""}>
 ${postHeader}
 ${[gallery, caption].filter(Boolean).join("\n")}
@@ -319,6 +370,7 @@ ${[gallery, caption].filter(Boolean).join("\n")}
   const navigation = hasNavigation ? `<nav class="batch-nav" aria-label="采集批次导航">
 <h1>${title}</h1>
 ${sortControl}
+${deleteToolbar}
 <div class="batch-nav-header">
   <h2>采集批次</h2>
   <div class="batch-arrows" hidden>
@@ -340,7 +392,7 @@ ${summary}
   const archiveHeader = !hasNavigation || notice ? `<header class="archive-header">
 ${hasNavigation ? "" : `<h1>${title}</h1>\n${summary}`}
 ${notice}
-${hasNavigation ? "" : sortControl}
+${hasNavigation ? "" : `${sortControl}\n${deleteToolbar}`}
 </header>` : "";
   const html = `<!doctype html>
 <html lang="zh-CN">
@@ -355,7 +407,7 @@ ${editToken ? `<meta name="archive-edit-token" content="${escapeHtml(editToken)}
 ${styles}</style>
 </head>
 <body>
-<div class="archive${hasNavigation ? " with-navigation" : ""}${canSort ? " with-sort" : ""}">
+<div class="archive${hasNavigation ? " with-navigation" : ""}${canSort ? " with-sort" : ""}${canSelect ? " with-selection" : ""}">
 <div class="archive-body">
 ${navigation}
 <div>

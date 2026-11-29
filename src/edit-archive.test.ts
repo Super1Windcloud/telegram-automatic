@@ -15,7 +15,7 @@ const image = { mimeType: "image/png", base64: "AQID" };
 const date = "2026-11-29T00:00:00Z";
 const record = (text: string) => ({ id: recordId(text), text, images: [image], sources: [{ date }] });
 
-test("loopback editor authorizes deletion, updates the static page, and keeps surviving batch numbers", async () => {
+test("loopback editor authorizes single and bulk deletion, updates the static page, and keeps surviving batch numbers", async () => {
   const root = await mkdtemp(join(tmpdir(), "telegram-edit-test-"));
   const options = { input: join(root, "archive.json"), output: join(root, "archive.html"), assetsDirectory: join(root, "images"), requireImages: false };
   let editor: Awaited<ReturnType<typeof startArchiveEditor>> | undefined;
@@ -29,6 +29,8 @@ test("loopback editor authorizes deletion, updates the static page, and keeps su
     assert.match(editor.url, /^http:\/\/127\.0\.0\.1:/);
     const initial = await fetch(editor.url).then((result) => result.text());
     assert.equal((initial.match(/class="delete-post"/g) ?? []).length, 3);
+    assert.equal((initial.match(/class="select-post"/g) ?? []).length, 3);
+    assert.match(initial, /class="delete-selected" type="button" disabled/);
     const token = initial.match(/name="archive-edit-token" content="([^"]+)"/)?.[1];
     assert.ok(token);
     const origin = new URL(editor.url).origin;
@@ -51,6 +53,7 @@ test("loopback editor authorizes deletion, updates the static page, and keeps su
     assert.deepEqual(snapshot?.deletedRecordIds, [id]);
     const html = await readFile(options.output, "utf8");
     assert.doesNotMatch(html, /待删除内容|id="batch-1"|<meta name="archive-edit-token"/);
+    assert.doesNotMatch(html, /class="select-post"/);
     assert.match(html, /id="batch-2"/);
     const updatedView = await fetch(editor.url).then((result) => result.text());
     assert.doesNotMatch(updatedView, /待删除内容/);
@@ -71,6 +74,21 @@ test("loopback editor authorizes deletion, updates the static page, and keeps su
     const afterScanView = await fetch(editor.url).then((result) => result.text());
     assert.match(afterScanView, /id="batch-3"/);
     assert.doesNotMatch(afterScanView, /待删除内容/);
+
+    const bulk = (ids: string[]) => fetch(new URL("api/records", editor!.url), { method: "DELETE",
+      headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
+    const first = recordId("首批保留");
+    const last = recordId("新消息");
+    const beforeBulk = await readFile(options.input, "utf8");
+    assert.equal((await bulk([])).status, 400);
+    assert.equal((await bulk([first, recordId("未找到")])).status, 404);
+    assert.equal(await readFile(options.input, "utf8"), beforeBulk);
+    assert.equal((await bulk([first, last, last])).status, 200);
+    const afterBulk = await readArchive(options.input);
+    assert.deepEqual(afterBulk?.records.map(({ id }) => id), [recordId("后批保留")]);
+    assert.deepEqual(afterBulk?.batches?.map(({ number, recordCount }) => [number, recordCount]), [[2, 1]]);
+    assert.deepEqual(afterBulk?.deletedRecordIds, [id, first, last]);
+    assert.equal((await bulk([first, last])).status, 200);
   } finally {
     if (editor) await new Promise<void>((done) => editor!.server.close(() => done()));
     for (const entry of await readdir(root, { withFileTypes: true })) {

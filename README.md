@@ -237,7 +237,7 @@ The default output is `weight-scan/folder-content.html`. Open it in a browser an
 
 HTML accepts the same conversion flags as Markdown. Use the `TELEGRAM_HTML_*` settings in `.env.example` to configure paths, thumbnail width, filtering, timezone, and sort order.
 
-Run `npm run edit-archive` and open the loopback address printed in the terminal to delete messages from the local archive. Each deletion requires confirmation, updates the JSON and HTML, and excludes the same record ID from later scans.
+Run `npm run edit-archive` and open the loopback address printed in the terminal to delete messages from the local archive. Delete an individual message or select messages across batches and use **Delete selected**. Each deletion requires confirmation, updates the JSON and HTML, and excludes the deleted record IDs from later scans.
 
 ## Notes
 
