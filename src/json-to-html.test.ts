@@ -57,7 +57,7 @@ test("HTML escapes archive text and retains visible batches and compact image gr
   assert.equal(renderContentHtml(payload, "images", 96, false).exported, 4);
 });
 
-test("sidebar links jump to visible batch dividers and authorize only the embedded navigation script", () => {
+test("sidebar exposes search and links to visible batch dividers with a matching script hash", () => {
   const payload = {
     finishedAt: "2026-11-29T09:53:22Z",
     records: [{ text: "", images: [image] }, { text: "没有图片" }, { text: "", images: [image] }],
@@ -68,7 +68,8 @@ test("sidebar links jump to visible batch dividers and authorize only the embedd
   assert.ok(navigation);
   assert.match(navigation, /^<nav[^>]*>\n<h1>Telegram · 消息内容<\/h1>/);
   assert.equal((html.match(/<h1>/g) ?? []).length, 1);
-  assert.match(navigation, /<\/ol>\n<p class="archive-meta">显示 2 \/ 3 条 · 2 张图片<\/p>\n<\/nav>$/);
+  assert.match(navigation, /<input id="archive-search" type="search"/);
+  assert.match(navigation, /<\/ol>\n<p class="archive-meta" aria-live="polite">显示 2 \/ 3 条 · 2 张图片<\/p>\n<\/nav>$/);
   assert.doesNotMatch(html, /2026-11-29 17:53:22/);
   assert.deepEqual([...navigation.matchAll(/href="#(batch-\d+)"/g)].map((match) => match[1]), ["batch-1", "batch-3"]);
   assert.deepEqual([...html.matchAll(/<section class="batch" id="([^"]+)"/g)].map((match) => match[1]), ["batch-1", "batch-3"]);
@@ -80,9 +81,18 @@ test("sidebar links jump to visible batch dividers and authorize only the embedd
   assert.ok(html.includes(`script-src 'sha256-${createHash("sha256").update(script).digest("base64")}'`));
 
   const singleBatch = renderContentHtml({ records: payload.records.slice(0, 1), batches: [payload.batches[0]] }).html;
-  assert.doesNotMatch(singleBatch, /<nav|<script>|script-src/);
+  assert.doesNotMatch(singleBatch, /<nav/);
   assert.match(singleBatch, /<header class="archive-header">\n<h1>Telegram · 消息内容<\/h1>/);
-  assert.match(singleBatch, /<p class="archive-meta">显示 1 \/ 1 条 · 1 张图片<\/p>/);
+  assert.match(singleBatch, /<p class="archive-meta" aria-live="polite">显示 1 \/ 1 条 · 1 张图片<\/p>/);
+  assert.match(singleBatch, /<input id="archive-search" type="search"/);
+  assert.match(singleBatch, /id="archive-search-empty" hidden>没有匹配的消息/);
+  const singleScript = singleBatch.match(/<script>([\s\S]+?)<\/script>/)?.[1];
+  assert.ok(singleScript);
+  assert.ok(singleBatch.includes(`script-src 'sha256-${createHash("sha256").update(singleScript).digest("base64")}'`));
+
+  const emptyArchive = renderContentHtml({ records: [] }).html;
+  assert.doesNotMatch(emptyArchive, /id="archive-search"|<script>|script-src/);
+  assert.match(emptyArchive, /没有可显示的消息/);
 });
 
 test("sort options retain the configured default and the original position of each visible post", () => {

@@ -59,10 +59,10 @@ const styles = `
     padding-top: 12px;
     border-top: 1px solid var(--line);
   }
-  .archive-sort:not([hidden]) { display: grid; gap: 4px; }
-  .archive-sort { margin-top: 12px; color: var(--muted); font-size: 13px; }
-  .batch-nav .archive-sort { margin: 0 0 12px; }
-  .archive-sort select {
+  :is(.archive-search, .archive-sort):not([hidden]) { display: grid; gap: 4px; }
+  :is(.archive-search, .archive-sort) { margin-top: 12px; color: var(--muted); font-size: 13px; }
+  .batch-nav :is(.archive-search, .archive-sort) { margin: 0 0 12px; }
+  :is(.archive-search input, .archive-sort select) {
     width: 100%;
     max-width: 240px;
     min-width: 0;
@@ -73,7 +73,7 @@ const styles = `
     border-radius: 4px;
     font: inherit;
   }
-  .archive-sort select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  :is(.archive-search input, .archive-sort select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .batch-nav-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .batch-nav-header h2 { margin: 0; font-size: 15px; }
   .batch-arrows:not([hidden]) { display: flex; gap: 4px; }
@@ -92,12 +92,13 @@ const styles = `
   .batch-arrows button:not(:disabled):hover, .batch-links a:hover, .batch-links a[aria-current] { background: var(--fill); }
   .batch-links { list-style: none; padding: 0; margin: 8px 0 12px; min-height: 0; overflow: auto; }
   .batch-links li, .batch-title-row { display: flex; align-items: start; gap: 4px; }
+  .batch-links li[hidden] { display: none; }
   .batch-links a { display: block; flex: 1; min-width: 0; padding: 6px 8px; border-radius: 4px; color: var(--text); text-decoration: none; }
   .batch-links a[aria-current] { color: var(--accent); font-weight: 600; }
   .batch-links time, .batch-links .unknown-date { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
   .batch-nav :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .batch[id] { scroll-margin-top: var(--batch-offset, 12px); }
-  .with-navigation .batch:last-child { min-height: calc(100vh - var(--batch-offset)); }
+  .with-navigation .batch:is(:last-child, :nth-last-child(1 of .batch:not([hidden]))) { min-height: calc(100vh - var(--batch-offset)); }
   .batch + .batch { margin-top: 24px; }
   .batch-header { padding: 12px 0 8px; border-bottom: 1px solid var(--line); }
   .batch-header h2 { color: var(--accent); font-size: 15px; margin: 0; }
@@ -144,7 +145,7 @@ const styles = `
     main { padding-inline: 16px; }
   }
   @media (max-width: 760px) {
-    .archive.with-navigation { --batch-offset: calc(132px + var(--sort-offset, 0px) + var(--selection-offset, 0px)); }
+    .archive.with-navigation { --batch-offset: calc(172px + var(--sort-offset, 0px) + var(--selection-offset, 0px)); }
     .archive.with-navigation.with-sort { --sort-offset: 40px; }
     .archive.with-navigation.with-selection { --selection-offset: 36px; }
     .with-navigation .archive-body { display: block; }
@@ -166,7 +167,7 @@ const styles = `
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .batch-nav .archive-sort {
+    .batch-nav :is(.archive-search, .archive-sort) {
       grid-column: 1 / -1;
       grid-template-columns: auto minmax(0, 1fr);
       align-items: center;
@@ -188,24 +189,31 @@ const styles = `
 `;
 
 const batchNavigationScript = `
-  const links = [...document.querySelectorAll(".batch-links a")];
-  const sections = links.map((link) => document.getElementById(link.hash.slice(1)));
+  const batches = [...document.querySelectorAll(".batch-links a")].map((link) => ({
+    link,
+    section: document.getElementById(link.hash.slice(1)),
+  }));
+  let visibleBatches = batches;
   const controls = document.querySelector(".batch-arrows");
   const [previous, next] = controls.querySelectorAll("button");
   const list = document.querySelector(".batch-links");
   let current = -1;
 
   function updateCurrentBatch() {
-    const offset = parseFloat(getComputedStyle(sections[0]).scrollMarginTop) + 2;
+    if (!visibleBatches.length) {
+      previous.disabled = next.disabled = true;
+      return;
+    }
+    const offset = parseFloat(getComputedStyle(visibleBatches[0].section).scrollMarginTop) + 2;
     let index = 0;
-    while (index + 1 < sections.length && sections[index + 1].getBoundingClientRect().top <= offset) index += 1;
+    while (index + 1 < visibleBatches.length && visibleBatches[index + 1].section.getBoundingClientRect().top <= offset) index += 1;
     if (index === current) return;
-    links[current]?.removeAttribute("aria-current");
+    visibleBatches[current]?.link.removeAttribute("aria-current");
     current = index;
-    const link = links[current];
+    const { link } = visibleBatches[current];
     link.setAttribute("aria-current", "location");
     previous.disabled = current === 0;
-    next.disabled = current === links.length - 1;
+    next.disabled = current === visibleBatches.length - 1;
     const item = link.getBoundingClientRect();
     const viewport = list.getBoundingClientRect();
     list.scrollBy({
@@ -214,12 +222,21 @@ const batchNavigationScript = `
     });
   }
 
+  function refreshBatchNavigation() {
+    visibleBatches[current]?.link.removeAttribute("aria-current");
+    current = -1;
+    visibleBatches = batches.filter(({ link, section }) => {
+      link.parentElement.hidden = section.hidden;
+      return !section.hidden;
+    });
+    updateCurrentBatch();
+  }
+
   function jump(direction) {
-    const target = current + direction;
-    if (target < 0 || target >= links.length) return;
-    const hash = links[target].hash;
-    if (location.hash === hash) sections[target].scrollIntoView();
-    else location.hash = hash;
+    const target = visibleBatches[current + direction];
+    if (!target) return;
+    if (location.hash === target.link.hash) target.section.scrollIntoView();
+    else location.hash = target.link.hash;
     updateCurrentBatch();
   }
 
@@ -230,6 +247,53 @@ const batchNavigationScript = `
   addEventListener("hashchange", updateCurrentBatch);
   controls.hidden = false;
   updateCurrentBatch();
+`;
+
+const archiveSearchScript = `
+  const search = document.getElementById("archive-search");
+  const summary = document.querySelector(".archive-meta");
+  const fullSummary = summary.textContent;
+  const searchEmpty = document.getElementById("archive-search-empty");
+  const normalizeSearch = (text) => text.normalize("NFKC").toLowerCase().trim();
+  const searchableBatches = [...document.querySelectorAll(".batch")].map((batch) => ({
+    batch,
+    posts: [...batch.querySelectorAll("article")].map((post) => ({
+      post,
+      caption: normalizeSearch(post.querySelector(".caption")?.textContent ?? ""),
+      selection: post.querySelector(".select-post"),
+    })),
+  }));
+  const totalPosts = searchableBatches.reduce((total, { posts }) => total + posts.length, 0);
+  let keyword = "";
+
+  function applySearch() {
+    const query = normalizeSearch(search.value);
+    if (query === keyword) return;
+    keyword = query;
+    let matches = 0;
+    for (const { batch, posts } of searchableBatches) {
+      let batchMatches = 0;
+      for (const { post, caption, selection } of posts) {
+        post.hidden = !caption.includes(keyword);
+        if (!post.hidden) batchMatches += 1;
+        else if (selection) selection.checked = false;
+      }
+      batch.hidden = batchMatches === 0;
+      matches += batchMatches;
+    }
+    summary.textContent = keyword ? "匹配 " + matches + " / " + totalPosts + " 条" : fullSummary;
+    searchEmpty.hidden = matches !== 0;
+    scrollTo(0, 0);
+    if (typeof refreshBatchNavigation === "function") refreshBatchNavigation();
+    if (typeof updateSelection === "function") updateSelection();
+  }
+
+  search.parentElement.hidden = false;
+  search.addEventListener("input", (event) => {
+    if (!event.isComposing) applySearch();
+  });
+  search.addEventListener("compositionend", applySearch);
+  applySearch();
 `;
 
 const archiveSortScript = `
@@ -331,6 +395,7 @@ export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", w
   timeZone?: string, sortOrder?: ContentExportTarget["sortOrder"], editToken?: string) {
   const content = prepareContentExport(payload, "html", width, requireImages, timeZone, sortOrder);
   const title = `${escapeHtml(content.folder)} · 消息内容`;
+  const canSearch = content.exported > 0;
   const canSort = content.sections.some(({ posts }) => posts.length > 1);
   const hasDeleteButtons = content.sections.some(({ posts }) => posts.some(({ id }) => id));
   const canSelect = Boolean(editToken) && hasDeleteButtons;
@@ -343,6 +408,10 @@ export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", w
   <button class="delete-selected" type="button" disabled>删除所选</button>
   <button class="clear-selection" type="button" disabled>清空选择</button>
 </div>` : "";
+  const searchControl = canSearch ? `<label class="archive-search" hidden>
+  <span>搜索</span>
+  <input id="archive-search" type="search" placeholder="输入消息关键词" autocomplete="off">
+</label>` : "";
   const sortControl = canSort ? `<label class="archive-sort" hidden>
   <span>${content.hasBatches ? "批次内排序" : "排序"}</span>
   <select id="archive-sort">
@@ -379,9 +448,10 @@ ${[gallery, caption].filter(Boolean).join("\n")}
     });
     return `<section class="batch"${batch ? ` id="batch-${batch.number}"` : ""}>\n${[heading, ...articles].filter(Boolean).join("\n")}\n</section>`;
   });
-  const summary = `<p class="archive-meta">显示 ${content.exported} / ${content.recordCount} 条 · ${content.imageCount} 张图片</p>`;
+  const summary = `<p class="archive-meta"${canSearch ? ' aria-live="polite"' : ""}>显示 ${content.exported} / ${content.recordCount} 条 · ${content.imageCount} 张图片</p>`;
   const navigation = hasNavigation ? `<nav class="batch-nav" aria-label="采集批次导航">
 <h1>${title}</h1>
+${searchControl}
 ${sortControl}
 ${deleteToolbar}
 <div class="batch-nav-header">
@@ -399,13 +469,14 @@ ${batches.map(({ number, finishedAt, recordIds, recordCount }) => {
 </ol>
 ${summary}
 </nav>` : "";
-  const browserScript = (hasNavigation ? batchNavigationScript : "") + (canSort ? archiveSortScript : "") + (hasDeleteButtons ? archiveDeleteScript : "");
+  const browserScript = (hasNavigation ? batchNavigationScript : "") + (canSort ? archiveSortScript : "")
+    + (hasDeleteButtons ? archiveDeleteScript : "") + (canSearch ? archiveSearchScript : "");
   const scriptHash = browserScript ? createHash("sha256").update(browserScript).digest("base64") : "";
   const notice = content.incomplete ? '<p class="notice">归档含未完成的采集批次。</p>' : "";
   const archiveHeader = !hasNavigation || notice ? `<header class="archive-header">
 ${hasNavigation ? "" : `<h1>${title}</h1>\n${summary}`}
 ${notice}
-${hasNavigation ? "" : `${sortControl}\n${deleteToolbar}`}
+${hasNavigation ? "" : `${searchControl}\n${sortControl}\n${deleteToolbar}`}
 </header>` : "";
   const html = `<!doctype html>
 <html lang="zh-CN">
@@ -426,6 +497,7 @@ ${navigation}
 <div>
 ${archiveHeader}
 <main>
+${canSearch ? '<p class="empty" id="archive-search-empty" hidden>没有匹配的消息。</p>' : ""}
 ${sections.join("\n") || '<p class="empty">没有可显示的消息。</p>'}
 </main>
 </div>
