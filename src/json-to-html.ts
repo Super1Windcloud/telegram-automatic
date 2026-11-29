@@ -129,7 +129,7 @@ const styles = `
   :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):not(:disabled):hover { color: var(--text); background: var(--fill); }
   :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):focus-visible { outline: 2px solid var(--accent); }
   :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):disabled { opacity: .6; cursor: default; }
-  :root.archive-deleting { overflow: hidden; }
+  :root.archive-deleting, :root.image-preview-open { overflow: hidden; }
   .archive-delete-progress {
     position: fixed;
     inset: 0;
@@ -170,6 +170,37 @@ const styles = `
   }
   .photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .photo:hover, .photo:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .image-preview {
+    width: fit-content;
+    max-width: calc(100% - 24px);
+    max-height: calc(100% - 24px);
+    padding: 12px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .image-preview:not([open]) { display: none; }
+  .image-preview::backdrop { background: rgb(0 0 0 / 72%); }
+  .image-preview img {
+    display: block;
+    max-width: calc(100vw - 50px);
+    max-height: calc(100vh - 104px);
+    max-height: calc(100dvh - 104px);
+  }
+  .image-preview-close {
+    display: block;
+    margin: 0 0 8px auto;
+    padding: 4px 10px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font: inherit;
+    cursor: pointer;
+  }
+  .image-preview-close:hover { background: var(--fill); }
+  .image-preview-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .caption { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   @media (max-width: 600px) {
     .archive-header { padding: 20px 16px 16px; }
@@ -448,11 +479,38 @@ const archiveDeleteScript = `
   updateSelection();
 `;
 
+const imagePreviewScript = `
+  const imagePreview = document.querySelector(".image-preview");
+  const previewImage = imagePreview.querySelector("img");
+
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const photo = event.target.closest(".photo");
+    if (!photo || typeof imagePreview.showModal !== "function") return;
+    event.preventDefault();
+    previewImage.src = photo.href;
+    previewImage.alt = photo.querySelector("img").alt;
+    imagePreview.showModal();
+    document.documentElement.classList.add("image-preview-open");
+  });
+
+  imagePreview.querySelector("button").addEventListener("click", () => imagePreview.close());
+  imagePreview.addEventListener("click", (event) => {
+    if (event.target === imagePreview) imagePreview.close();
+  });
+  imagePreview.addEventListener("close", () => {
+    if (imagePreview.open) return;
+    document.documentElement.classList.remove("image-preview-open");
+    previewImage.removeAttribute("src");
+  });
+`;
+
 export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", width?: number, requireImages?: boolean,
   timeZone?: string, sortOrder?: ContentExportTarget["sortOrder"], editToken?: string) {
   const content = prepareContentExport(payload, "html", width, requireImages, timeZone, sortOrder);
   const title = `${escapeHtml(content.folder)} · 消息内容`;
   const canSearch = content.exported > 0;
+  const hasImages = content.imageCount > 0;
   const canSort = content.sections.some(({ posts }) => posts.length > 1);
   const hasDeleteButtons = content.sections.some(({ posts }) => posts.some(({ id }) => id));
   const canSelect = Boolean(editToken) && hasDeleteButtons;
@@ -486,10 +544,9 @@ ${Object.entries(sortOrderLabels).map(([value, label]) =>
     const articles = posts.map(({ id, text, date, imageFiles, timestamp, sourceIndex }) => {
       const images = imageFiles.map((fileName, index) => {
         const url = escapeHtml(`${imageUrlPrefix}/${fileName}`);
-        // SVG thumbnails are rendered as images. Download the original to avoid opening it as an active document.
-        const link = fileName.endsWith(".svg") ? "download" : 'target="_blank" rel="noopener"';
-        const alt = fileName.endsWith(".svg") ? "下载原图" : "查看原图";
-        return `<a class="photo" href="${url}" ${link}><img src="${url}" alt="${alt} ${index + 1}" loading="lazy" decoding="async"></a>`;
+        // Keep SVG links downloadable when the image preview is unavailable.
+        const download = fileName.endsWith(".svg") ? " download" : "";
+        return `<a class="photo" href="${url}"${download}><img src="${url}" alt="查看原图 ${index + 1}" loading="lazy" decoding="async"></a>`;
       });
       const gallery = images.length ? `<div class="photos">\n${images.join("\n")}\n</div>` : "";
       const caption = text.trim() ? `<p class="caption">${escapeHtml(text)}</p>` : "";
@@ -527,7 +584,8 @@ ${batches.map(({ number, finishedAt, recordIds, recordCount }) => {
 ${summary}
 </nav>` : "";
   const browserScript = (hasNavigation ? batchNavigationScript : "") + (canSort ? archiveSortScript : "")
-    + (hasDeleteButtons ? archiveDeleteScript : "") + (canSearch ? archiveSearchScript : "");
+    + (hasDeleteButtons ? archiveDeleteScript : "") + (canSearch ? archiveSearchScript : "")
+    + (hasImages ? imagePreviewScript : "");
   const scriptHash = browserScript ? createHash("sha256").update(browserScript).digest("base64") : "";
   const notice = content.incomplete ? '<p class="notice">归档含未完成的采集批次。</p>' : "";
   const archiveHeader = !hasNavigation || notice ? `<header class="archive-header">
@@ -562,6 +620,10 @@ ${sections.join("\n") || '<p class="empty">没有可显示的消息。</p>'}
 </div>
 ${canSelect ? `<dialog class="archive-delete-progress" aria-labelledby="archive-delete-status">
   <p id="archive-delete-status"><span class="archive-delete-spinner" aria-hidden="true"></span>正在删除消息…</p>
+</dialog>` : ""}
+${hasImages ? `<dialog class="image-preview" aria-label="图片预览">
+  <button class="image-preview-close" type="button" autofocus>关闭</button>
+  <img alt="">
 </dialog>` : ""}
 ${browserScript ? `<script>${browserScript}</script>` : ""}
 </body>

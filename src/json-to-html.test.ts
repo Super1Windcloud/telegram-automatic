@@ -45,7 +45,7 @@ test("HTML escapes archive text and retains visible batches and compact image gr
   const result = renderContentHtml(payload);
   assert.match(result.html, /<h1>&lt;b&gt;归档 &amp; &quot;图片&quot;&lt;\/b&gt; · 消息内容<\/h1>/);
   assert.match(result.html, /首批\n&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;/);
-  assert.doesNotMatch(result.html, /<script>alert|t\.me|纯文字/);
+  assert.doesNotMatch(result.html, /<script>alert|https:\/\/t\.me\/|纯文字/);
   assert.match(result.html, /第 2 批 · 新增 2 条/);
   assert.match(result.html, /2026-11-19 00:00:00（Asia\/Shanghai） · 部分采集/);
   assert.deepEqual([...result.html.matchAll(/<p class="caption">([\s\S]*?)<\/p>/g)].map((match) => match[1].split("\n")[0]),
@@ -117,7 +117,7 @@ test("sort options retain the configured default and the original position of ea
   assert.ok(html.includes(`script-src 'sha256-${createHash("sha256").update(script).digest("base64")}'`));
 });
 
-test("HTML writes relative URL-encoded image links and downloads the SVG original", async () => {
+test("HTML previews images in-page and keeps relative image links with an SVG download fallback", async () => {
   const root = await mkdtemp(join(tmpdir(), "telegram-html-test-"));
   const output = join(root, "归档.html");
   const assetsDirectory = join(root, "图片 (1)");
@@ -125,10 +125,11 @@ test("HTML writes relative URL-encoded image links and downloads the SVG origina
     const svg = { mimeType: "image/svg+xml", base64: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64") };
     await writeContentHtml({ records: [{ text: "", images: [image, svg] }] }, { output, assetsDirectory });
     const html = await readFile(output, "utf8");
-    const links = [...html.matchAll(/<a class="photo" href="([^"]+)" ([^>]+)><img src="([^"]+)"/g)];
+    assert.match(html, /<dialog class="image-preview" aria-label="图片预览">/);
+    const links = [...html.matchAll(/<a class="photo" href="([^"]+)"( download)?><img src="([^"]+)"/g)];
     assert.equal(links.length, 2);
-    assert.match(links[0][2], /target="_blank"/);
-    assert.equal(links[1][2], "download");
+    assert.equal(links[0][2], undefined);
+    assert.equal(links[1][2], " download");
     for (const [index, link] of links.entries()) {
       assert.match(link[1], /%20%281%29/);
       assert.equal(link[1], link[3]);
