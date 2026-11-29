@@ -59,6 +59,7 @@ test("HTML escapes archive text and retains visible batches and compact image gr
 
 test("sidebar links jump to visible batch dividers and authorize only the embedded navigation script", () => {
   const payload = {
+    finishedAt: "2026-11-29T09:53:22Z",
     records: [{ text: "", images: [image] }, { text: "没有图片" }, { text: "", images: [image] }],
     batches: [{ recordCount: 1, finishedAt: "2026-11-15T16:00:00Z" }, { recordCount: 1 }, { recordCount: 1 }],
   };
@@ -67,6 +68,8 @@ test("sidebar links jump to visible batch dividers and authorize only the embedd
   assert.ok(navigation);
   assert.match(navigation, /^<nav[^>]*>\n<h1>Telegram · 消息内容<\/h1>/);
   assert.equal((html.match(/<h1>/g) ?? []).length, 1);
+  assert.match(navigation, /<\/ol>\n<p class="archive-meta">显示 2 \/ 3 条 · 2 张图片<\/p>\n<\/nav>$/);
+  assert.doesNotMatch(html, /2026-11-29 17:53:22/);
   assert.deepEqual([...navigation.matchAll(/href="#(batch-\d+)"/g)].map((match) => match[1]), ["batch-1", "batch-3"]);
   assert.deepEqual([...html.matchAll(/<section class="batch" id="([^"]+)"/g)].map((match) => match[1]), ["batch-1", "batch-3"]);
   assert.match(navigation, /<time>2026-11-16 00:00:00<\/time>/);
@@ -79,6 +82,29 @@ test("sidebar links jump to visible batch dividers and authorize only the embedd
   const singleBatch = renderContentHtml({ records: payload.records.slice(0, 1), batches: [payload.batches[0]] }).html;
   assert.doesNotMatch(singleBatch, /<nav|<script>|script-src/);
   assert.match(singleBatch, /<header class="archive-header">\n<h1>Telegram · 消息内容<\/h1>/);
+  assert.match(singleBatch, /<p class="archive-meta">显示 1 \/ 1 条 · 1 张图片<\/p>/);
+});
+
+test("sort options retain the configured default and the original position of each visible post", () => {
+  const payload = { records: [
+    { text: "未知日期", images: [image] },
+    { text: "早", images: [image], sources: [{ date: "2026-11-17T00:00:00Z" }] },
+    { text: "晚", images: [image], sources: [{ date: "2026-11-18T00:00:00Z" }] },
+  ] };
+  const { html } = renderContentHtml(payload, "images", 96, true, "UTC", "desc");
+  assert.match(html, /<label class="archive-sort" hidden>\n  <span>排序<\/span>/);
+  assert.match(html, /<option value="asc">发布日期从早到晚<\/option>/);
+  assert.match(html, /<option value="desc" selected>发布日期从晚到早<\/option>/);
+  assert.match(html, /<option value="source">原始 JSON 顺序<\/option>/);
+  assert.deepEqual([...html.matchAll(/<article data-source-index="(\d+)" data-published-at="([^"]*)">/g)]
+    .map(([, index, date]) => [index, date]), [
+    ["2", String(Date.parse("2026-11-18T00:00:00Z"))],
+    ["1", String(Date.parse("2026-11-17T00:00:00Z"))],
+    ["0", ""],
+  ]);
+  const script = html.match(/<script>([\s\S]+?)<\/script>/)?.[1];
+  assert.ok(script);
+  assert.ok(html.includes(`script-src 'sha256-${createHash("sha256").update(script).digest("base64")}'`));
 });
 
 test("HTML writes relative URL-encoded image links and downloads the SVG original", async () => {

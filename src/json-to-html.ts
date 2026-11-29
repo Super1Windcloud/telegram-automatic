@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { contentAssetPrefix, escapeHtml, prepareContentExport, readContentExportOptions, writeContentExport, type ContentExportTarget } from "./content-export.js";
+import { contentAssetPrefix, escapeHtml, prepareContentExport, readContentExportOptions, sortOrderLabels, writeContentExport, type ContentExportTarget } from "./content-export.js";
 import { loadEnvironment } from "./env.js";
 
 const styles = `
@@ -46,12 +46,33 @@ const styles = `
     z-index: 1;
     display: flex;
     flex-direction: column;
-    max-height: 100vh;
+    height: 100vh;
     padding: 16px;
     border-right: 1px solid var(--line);
     background: var(--surface);
   }
   .batch-nav h1 { margin-bottom: 12px; font-size: 20px; }
+  .batch-nav .archive-meta {
+    flex: none;
+    margin: auto 0 0;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  .archive-sort:not([hidden]) { display: grid; gap: 4px; }
+  .archive-sort { margin-top: 12px; color: var(--muted); font-size: 13px; }
+  .batch-nav .archive-sort { margin: 0 0 12px; }
+  .archive-sort select {
+    width: 100%;
+    max-width: 240px;
+    min-width: 0;
+    padding: 6px 8px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font: inherit;
+  }
+  .archive-sort select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .batch-nav-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .batch-nav-header h2 { margin: 0; font-size: 15px; }
   .batch-arrows:not([hidden]) { display: flex; gap: 4px; }
@@ -68,7 +89,7 @@ const styles = `
   }
   .batch-arrows button:disabled { opacity: .45; cursor: default; }
   .batch-arrows button:not(:disabled):hover, .batch-links a:hover, .batch-links a[aria-current] { background: var(--fill); }
-  .batch-links { list-style: none; padding: 0; margin: 8px 0 0; min-height: 0; overflow: auto; }
+  .batch-links { list-style: none; padding: 0; margin: 8px 0 12px; min-height: 0; overflow: auto; }
   .batch-links a { display: block; padding: 6px 8px; border-radius: 4px; color: var(--text); text-decoration: none; }
   .batch-links a[aria-current] { color: var(--accent); font-weight: 600; }
   .batch-links time, .batch-links .unknown-date { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
@@ -98,12 +119,14 @@ const styles = `
     main { padding-inline: 16px; }
   }
   @media (max-width: 760px) {
-    .archive.with-navigation { --batch-offset: 104px; }
+    .archive.with-navigation { --batch-offset: 132px; }
+    .archive.with-navigation.with-sort { --batch-offset: 172px; }
     .with-navigation .archive-body { display: block; }
     .batch-nav {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
       align-items: center;
+      height: auto;
       gap: 4px 8px;
       padding: 6px 16px;
       border-right: 0;
@@ -116,6 +139,19 @@ const styles = `
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    .batch-nav .archive-sort {
+      grid-column: 1 / -1;
+      grid-template-columns: auto minmax(0, 1fr);
+      align-items: center;
+      gap: 8px;
+      margin: 0 0 4px;
+    }
+    .batch-nav .archive-meta {
+      grid-column: 1 / -1;
+      margin: 0;
+      padding-top: 4px;
+      font-size: 12px;
     }
     .batch-nav-header h2 { display: none; }
     .batch-links { display: flex; min-width: 0; margin: 0; white-space: nowrap; }
@@ -168,18 +204,51 @@ const batchNavigationScript = `
   controls.hidden = false;
   updateCurrentBatch();
 `;
-const batchScriptHash = createHash("sha256").update(batchNavigationScript).digest("base64");
+
+const archiveSortScript = `
+  const sortControl = document.getElementById("archive-sort");
+  sortControl.parentElement.hidden = false;
+  sortControl.addEventListener("change", () => {
+    const order = sortControl.value;
+    for (const batch of document.querySelectorAll(".batch")) {
+      const posts = [...batch.querySelectorAll("article")].map((element) => ({
+        element,
+        index: Number(element.dataset.sourceIndex),
+        timestamp: element.dataset.publishedAt === "" ? null : Number(element.dataset.publishedAt),
+      }));
+      if (posts.length < 2) continue;
+      posts.sort((left, right) => {
+        const bySource = left.index - right.index;
+        if (order === "source" || left.timestamp === right.timestamp) return bySource;
+        if (left.timestamp === null) return 1;
+        if (right.timestamp === null) return -1;
+        return (order === "asc" ? 1 : -1) * (left.timestamp - right.timestamp);
+      });
+      const sorted = document.createDocumentFragment();
+      for (const { element } of posts) sorted.append(element);
+      batch.append(sorted);
+    }
+  });
+`;
 
 export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", width?: number, requireImages?: boolean,
   timeZone?: string, sortOrder?: ContentExportTarget["sortOrder"]) {
   const content = prepareContentExport(payload, "html", width, requireImages, timeZone, sortOrder);
   const title = `${escapeHtml(content.folder)} · 消息内容`;
+  const canSort = content.sections.some(({ posts }) => posts.length > 1);
+  const sortControl = canSort ? `<label class="archive-sort" hidden>
+  <span>${content.hasBatches ? "批次内排序" : "排序"}</span>
+  <select id="archive-sort">
+${Object.entries(sortOrderLabels).map(([value, label]) =>
+    `    <option value="${value}"${value === content.sortOrder ? " selected" : ""}>${label}</option>`).join("\n")}
+  </select>
+</label>` : "";
   const sections = content.sections.map(({ batch, posts }) => {
     const heading = batch ? `<header class="batch-header">
   <h2>第 ${batch.number} 批 · ${batch.imported ? "本地补录" : "新增"} ${batch.recordCount} 条</h2>
   <p class="batch-meta">${batch.imported ? "Telegram Desktop 导入完成" : "采集完成"}：${escapeHtml(batch.finishedAt ?? "未知")}${batch.incomplete ? " · 部分采集" : ""}</p>
 </header>` : "";
-    const articles = posts.map(({ text, date, imageFiles }) => {
+    const articles = posts.map(({ text, date, imageFiles, timestamp, sourceIndex }) => {
       const images = imageFiles.map((fileName, index) => {
         const url = escapeHtml(`${imageUrlPrefix}/${fileName}`);
         // SVG thumbnails are rendered as images. Download the original to avoid opening it as an active document.
@@ -189,7 +258,7 @@ export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", w
       });
       const gallery = images.length ? `<div class="photos">\n${images.join("\n")}\n</div>` : "";
       const caption = text.trim() ? `<p class="caption">${escapeHtml(text)}</p>` : "";
-      return `<article>
+      return `<article${canSort ? ` data-source-index="${sourceIndex}" data-published-at="${timestamp ?? ""}"` : ""}>
 <p class="date">发布日期：${escapeHtml(date ?? "未知")}</p>
 ${[gallery, caption].filter(Boolean).join("\n")}
 </article>`;
@@ -198,8 +267,10 @@ ${[gallery, caption].filter(Boolean).join("\n")}
   });
   const batches = content.sections.flatMap(({ batch }) => batch ? [batch] : []);
   const hasNavigation = batches.length > 1;
+  const summary = `<p class="archive-meta">显示 ${content.exported} / ${content.recordCount} 条 · ${content.imageCount} 张图片</p>`;
   const navigation = hasNavigation ? `<nav class="batch-nav" aria-label="采集批次导航">
 <h1>${title}</h1>
+${sortControl}
 <div class="batch-nav-header">
   <h2>采集批次</h2>
   <div class="batch-arrows" hidden>
@@ -213,38 +284,40 @@ ${batches.map(({ number, finishedAt }) => {
     return `<li><a href="#batch-${number}">第 ${number} 批${date ? `<time>${escapeHtml(date)}</time>` : '<span class="unknown-date">采集时间未知</span>'}</a></li>`;
   }).join("\n")}
 </ol>
+${summary}
 </nav>` : "";
-  const finishedAt = content.finishedAt ? `<p class="archive-meta">采集完成：${escapeHtml(content.finishedAt)}</p>` : "";
+  const browserScript = (hasNavigation ? batchNavigationScript : "") + (canSort ? archiveSortScript : "");
+  const scriptHash = browserScript ? createHash("sha256").update(browserScript).digest("base64") : "";
   const notice = content.incomplete ? '<p class="notice">归档含未完成的采集批次。</p>' : "";
+  const archiveHeader = !hasNavigation || notice ? `<header class="archive-header">
+${hasNavigation ? "" : `<h1>${title}</h1>\n${summary}`}
+${notice}
+${hasNavigation ? "" : sortControl}
+</header>` : "";
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'${hasNavigation ? `; script-src 'sha256-${batchScriptHash}'` : ""}">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'${scriptHash ? `; script-src 'sha256-${scriptHash}'` : ""}">
 <title>${title}</title>
 <style>
   .archive { --thumbnail-width: ${content.thumbnailWidth}px; }
 ${styles}</style>
 </head>
 <body>
-<div class="archive${hasNavigation ? " with-navigation" : ""}">
+<div class="archive${hasNavigation ? " with-navigation" : ""}${canSort ? " with-sort" : ""}">
 <div class="archive-body">
 ${navigation}
 <div>
-<header class="archive-header">
-${hasNavigation ? "" : `<h1>${title}</h1>`}
-<p class="archive-meta">显示 ${content.exported} / ${content.recordCount} 条 · ${content.imageCount} 张图片 · ${content.hasBatches ? "批次内排序：" : ""}${content.orderLabel}</p>
-${finishedAt}
-${notice}
-</header>
+${archiveHeader}
 <main>
 ${sections.join("\n") || '<p class="empty">没有可显示的消息。</p>'}
 </main>
 </div>
 </div>
 </div>
-${hasNavigation ? `<script>${batchNavigationScript}</script>` : ""}
+${browserScript ? `<script>${browserScript}</script>` : ""}
 </body>
 </html>
 `;

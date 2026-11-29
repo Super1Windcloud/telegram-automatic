@@ -4,9 +4,14 @@ import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "
 
 type ExportFormat = "markdown" | "html";
 type SortOrder = "asc" | "desc" | "source";
+export const sortOrderLabels: Record<SortOrder, string> = {
+  asc: "发布日期从早到晚",
+  desc: "发布日期从晚到早",
+  source: "原始 JSON 顺序",
+};
 type Asset = { fileName: string; bytes: Buffer };
 type Batch = { number: number; recordCount: number; finishedAt: string | null; incomplete: boolean; imported: boolean };
-type Post = { text: string; date: string | null; imageFiles: string[] };
+type Post = { text: string; date: string | null; imageFiles: string[]; timestamp: number | null; sourceIndex: number };
 export type ContentExportTarget = {
   output: string;
   assetsDirectory: string;
@@ -170,14 +175,13 @@ export function prepareContentExport(payload: unknown, format: ExportFormat, wid
       });
       if (!imageFiles.length && (requireImages || !row.text.trim())) { skipped += 1; continue; }
       exported += 1;
-      posts.push({ text: row.text, date: formattedDate(timestamp), imageFiles });
+      posts.push({ text: row.text, date: formattedDate(timestamp), imageFiles, timestamp, sourceIndex: index });
     }
     if (posts.length) sections.push({ batch, posts });
   }
   const finishedAt = formattedDate(timestamp("finishedAt" in payload ? payload.finishedAt : undefined));
   const incomplete = "complete" in payload && payload.complete === false;
-  const orderLabel = order === "asc" ? "发布日期从早到晚" : order === "desc" ? "发布日期从晚到早" : "原始 JSON 顺序";
-  return { folder, finishedAt, incomplete, hasBatches, orderLabel, thumbnailWidth, recordCount: records.length, sections,
+  return { folder, finishedAt, incomplete, hasBatches, orderLabel: sortOrderLabels[order], sortOrder: order, thumbnailWidth, recordCount: records.length, sections,
     exported, skipped, imageCount, assets: [...assets.values()] };
 }
 
