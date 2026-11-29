@@ -14,7 +14,7 @@ export function renderContentMarkdown(payload: unknown, imageUrlPrefix = "images
   const content = prepareContentExport(payload, "markdown", width, requireImages, timeZone, sortOrder);
   let postNumber = 0;
   const sections = content.sections.map(({ batch, posts }) => {
-    const label = batch ? `## 第 ${batch.number} 批 · 新增 ${batch.recordCount} 条\n\n采集完成：${batch.finishedAt ?? "未知"}${batch.incomplete ? " · 部分采集" : ""}` : "";
+    const label = batch ? `## 第 ${batch.number} 批 · ${batch.imported ? "本地补录" : "新增"} ${batch.recordCount} 条\n\n${batch.imported ? "Telegram Desktop 导入完成" : "采集完成"}：${batch.finishedAt ?? "未知"}${batch.incomplete ? " · 部分采集" : ""}` : "";
     const renderedPosts = posts.map(({ text, date, imageFiles }) => {
       const images = imageFiles.map((fileName, index) => {
         const url = escapeHtml(`${imageUrlPrefix}/${fileName}`);

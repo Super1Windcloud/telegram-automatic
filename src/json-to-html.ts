@@ -163,8 +163,8 @@ export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", w
   const title = `${escapeHtml(content.folder)} · 消息内容`;
   const sections = content.sections.map(({ batch, posts }) => {
     const heading = batch ? `<header class="batch-header">
-  <h2>第 ${batch.number} 批 · 新增 ${batch.recordCount} 条</h2>
-  <p class="batch-meta">采集完成：${escapeHtml(batch.finishedAt ?? "未知")}${batch.incomplete ? " · 部分采集" : ""}</p>
+  <h2>第 ${batch.number} 批 · ${batch.imported ? "本地补录" : "新增"} ${batch.recordCount} 条</h2>
+  <p class="batch-meta">${batch.imported ? "Telegram Desktop 导入完成" : "采集完成"}：${escapeHtml(batch.finishedAt ?? "未知")}${batch.incomplete ? " · 部分采集" : ""}</p>
 </header>` : "";
     const articles = posts.map(({ text, date, imageFiles }) => {
       const images = imageFiles.map((fileName, index) => {

@@ -103,3 +103,15 @@ test("HTML writes relative URL-encoded image links and downloads the SVG origina
     await rmdir(root);
   }
 });
+
+test("an imported batch zero keeps the original and subsequent scan anchors", () => {
+  const payload = {
+    records: Array.from({ length: 4 }, () => ({ text: "", images: [image] })),
+    batches: [{ number: 0, origin: "telegram_desktop_html", recordCount: 1 }, ...Array.from({ length: 3 }, () => ({ recordCount: 1 }))],
+  };
+  const { html } = renderContentHtml(payload);
+  assert.deepEqual([...html.matchAll(/<section class="batch" id="([^"]+)"/g)].map((match) => match[1]),
+    ["batch-0", "batch-1", "batch-2", "batch-3"]);
+  assert.match(html, /第 0 批 · 本地补录 1 条/);
+  assert.match(html, /Telegram Desktop 导入完成/);
+});

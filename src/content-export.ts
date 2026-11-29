@@ -5,7 +5,7 @@ import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "
 type ExportFormat = "markdown" | "html";
 type SortOrder = "asc" | "desc" | "source";
 type Asset = { fileName: string; bytes: Buffer };
-type Batch = { number: number; recordCount: number; finishedAt: string | null; incomplete: boolean };
+type Batch = { number: number; recordCount: number; finishedAt: string | null; incomplete: boolean; imported: boolean };
 type Post = { text: string; date: string | null; imageFiles: string[] };
 export type ContentExportTarget = {
   output: string;
@@ -127,14 +127,21 @@ export function prepareContentExport(payload: unknown, format: ExportFormat, wid
   if (hasBatches) {
     if (!Array.isArray(payload.batches)) throw new Error("输入 JSON 的 batches 必须是数组。");
     let offset = 0;
+    let previousNumber = -1;
     for (const [index, batch] of payload.batches.entries()) {
       if (!Number.isSafeInteger(batch?.recordCount) || batch.recordCount <= 0 || offset + batch.recordCount > records.length) {
         throw new Error(`batches[${index}].recordCount 超出归档记录范围。`);
       }
       const { recordCount } = batch;
-      groups.push({ batch: { number: index + 1, recordCount, finishedAt: formattedDate(timestamp(batch.finishedAt)),
-        incomplete: batch.complete === false }, records: records.slice(offset, offset + recordCount) });
+      const number = batch.number === undefined ? Math.max(1, previousNumber + 1) : batch.number;
+      if (!Number.isSafeInteger(number) || number <= previousNumber) {
+        throw new Error(`batches[${index}].number 必须是递增的非负整数。`);
+      }
+      groups.push({ batch: { number, recordCount, finishedAt: formattedDate(timestamp(batch.finishedAt)),
+        incomplete: batch.complete === false, imported: batch.origin === "telegram_desktop_html" },
+      records: records.slice(offset, offset + recordCount) });
       offset += recordCount;
+      previousNumber = number;
     }
     if (offset !== records.length) throw new Error("批次记录数与 records 不一致。");
   } else {
