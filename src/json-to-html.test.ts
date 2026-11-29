@@ -68,6 +68,13 @@ test("sidebar exposes search and links to visible batch dividers with a matching
   assert.ok(navigation);
   assert.match(navigation, /^<nav[^>]*>\n<h1>Telegram · 消息内容<\/h1>/);
   assert.equal((html.match(/<h1>/g) ?? []).length, 1);
+  assert.match(navigation, /role="tablist" aria-label="归档消息"/);
+  assert.match(navigation, /id="archive-favorites-tab" type="button" role="tab" aria-selected="false" aria-controls="archive-favorites"/);
+  assert.match(html, /id="archive-batches" role="tabpanel" aria-labelledby="archive-batches-tab"/);
+  assert.match(html, /id="archive-favorites" role="tabpanel" aria-labelledby="archive-favorites-tab" hidden/);
+  assert.equal((html.match(/class="favorite-post"/g) ?? []).length, 2);
+  const legacyIds = [...html.matchAll(/data-favorite-id="(legacy:[0-9a-f]{64}:\d+)"/g)].map(([, id]) => id);
+  assert.equal(new Set(legacyIds).size, 2);
   assert.match(navigation, /<input id="archive-search" type="search"/);
   assert.match(navigation, /<\/ol>\n<p class="archive-meta" aria-live="polite">显示 2 \/ 3 条 · 2 张图片<\/p>\n<\/nav>$/);
   assert.doesNotMatch(html, /2026-11-29 17:53:22/);
@@ -85,7 +92,7 @@ test("sidebar exposes search and links to visible batch dividers with a matching
   assert.match(singleBatch, /<header class="archive-header">\n<h1>Telegram · 消息内容<\/h1>/);
   assert.match(singleBatch, /<p class="archive-meta" aria-live="polite">显示 1 \/ 1 条 · 1 张图片<\/p>/);
   assert.match(singleBatch, /<input id="archive-search" type="search"/);
-  assert.match(singleBatch, /id="archive-search-empty" hidden>没有匹配的消息/);
+  assert.match(singleBatch, /id="archive-search-empty" role="status" hidden>没有匹配的消息/);
   const singleScript = singleBatch.match(/<script>([\s\S]+?)<\/script>/)?.[1];
   assert.ok(singleScript);
   assert.ok(singleBatch.includes(`script-src 'sha256-${createHash("sha256").update(singleScript).digest("base64")}'`));
@@ -106,7 +113,7 @@ test("sort options retain the configured default and the original position of ea
   assert.match(html, /<option value="asc">发布日期从早到晚<\/option>/);
   assert.match(html, /<option value="desc" selected>发布日期从晚到早<\/option>/);
   assert.match(html, /<option value="source">原始 JSON 顺序<\/option>/);
-  assert.deepEqual([...html.matchAll(/<article data-source-index="(\d+)" data-published-at="([^"]*)">/g)]
+  assert.deepEqual([...html.matchAll(/<article data-source-index="(\d+)" data-published-at="([^"]*)" data-favorite-id="[^"]+">/g)]
     .map(([, index, date]) => [index, date]), [
     ["2", String(Date.parse("2026-11-18T00:00:00Z"))],
     ["1", String(Date.parse("2026-11-17T00:00:00Z"))],

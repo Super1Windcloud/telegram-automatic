@@ -59,6 +59,23 @@ const styles = `
     padding-top: 12px;
     border-top: 1px solid var(--line);
   }
+  .archive-tabs:not([hidden]) { display: flex; gap: 12px; }
+  .archive-tabs { margin-top: 12px; border-bottom: 1px solid var(--line); }
+  .batch-nav .archive-tabs { margin: 0 0 12px; }
+  .archive-tabs button {
+    padding: 5px 2px;
+    color: var(--muted);
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .archive-tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: currentColor; font-weight: 600; }
+  .archive-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .archive.show-favorites :is(.archive-sort, .batch-nav-header, .batch-links, .notice),
+  .archive.with-navigation.show-favorites .archive-header { display: none; }
   :is(.archive-search, .archive-sort):not([hidden]) { display: grid; gap: 4px; }
   :is(.archive-search, .archive-sort) { margin-top: 12px; color: var(--muted); font-size: 13px; }
   .batch-nav :is(.archive-search, .archive-sort) { margin: 0 0 12px; }
@@ -115,7 +132,7 @@ const styles = `
   .post-select input { margin: 0; accent-color: var(--accent); cursor: pointer; }
   .delete-toolbar { margin-top: 10px; }
   .batch-nav .delete-toolbar { margin: 0 0 8px; }
-  .delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches {
+  .favorite-post, .delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches {
     flex: none;
     padding: 2px 8px;
     color: var(--muted);
@@ -129,6 +146,8 @@ const styles = `
   :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):not(:disabled):hover { color: var(--text); background: var(--fill); }
   :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):focus-visible { outline: 2px solid var(--accent); }
   :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):disabled { opacity: .6; cursor: default; }
+  .favorite-post:hover, .favorite-post[aria-pressed="true"] { color: var(--accent); background: var(--fill); }
+  .favorite-post:focus-visible { outline: 2px solid var(--accent); }
   :root.archive-deleting, :root.image-preview-open { overflow: hidden; }
   .archive-delete-progress {
     position: fixed;
@@ -221,7 +240,7 @@ const styles = `
     main { padding-inline: 16px; }
   }
   @media (max-width: 760px) {
-    .archive.with-navigation { --batch-offset: calc(172px + var(--sort-offset, 0px) + var(--selection-offset, 0px)); }
+    .archive.with-navigation { --batch-offset: calc(206px + var(--sort-offset, 0px) + var(--selection-offset, 0px)); }
     .archive.with-navigation.with-sort { --sort-offset: 40px; }
     .archive.with-navigation.with-selection { --selection-offset: 36px; }
     .with-navigation .archive-body { display: block; }
@@ -251,6 +270,7 @@ const styles = `
       margin: 0 0 4px;
     }
     .batch-nav .archive-search { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .batch-nav .archive-tabs { grid-column: 1 / -1; margin: 0; }
     .batch-nav .archive-meta {
       grid-column: 1 / -1;
       margin: 0;
@@ -326,7 +346,26 @@ const batchNavigationScript = `
   updateCurrentBatch();
 `;
 
-const archiveSearchScript = `
+const archiveViewScript = `
+  const archiveRoot = document.querySelector(".archive");
+  const archiveTabs = document.querySelector(".archive-tabs");
+  const [batchesTab, favoritesTab] = archiveTabs.querySelectorAll("button");
+  const batchesPanel = document.getElementById("archive-batches");
+  const favoritesPanel = document.getElementById("archive-favorites");
+  const favoriteSlots = new Map();
+  const favoriteKey = "telegram-archive:favorites:" + location.pathname + ":" + document.title;
+  const favoriteIds = new Set();
+  try {
+    const saved = JSON.parse(localStorage.getItem(favoriteKey) ?? "[]");
+    if (Array.isArray(saved)) {
+      for (const id of saved) if (typeof id === "string") favoriteIds.add(id);
+    }
+  } catch { /* Favorites can still be used for the current page. */ }
+
+  function isArchiveFavorite(id) {
+    return favoriteIds.has(id);
+  }
+
   const search = document.getElementById("archive-search");
   const summary = document.querySelector(".archive-meta");
   const fullSummary = summary.textContent;
@@ -337,25 +376,31 @@ const archiveSearchScript = `
     batch,
     posts: [...batch.querySelectorAll("article")].map((post) => ({
       post,
+      favoriteButton: post.querySelector(".favorite-post"),
       caption: normalizeSearch(post.querySelector(".caption")?.textContent ?? ""),
       selection: post.querySelector(".select-post"),
       recordId: post.querySelector(".delete-post")?.dataset.recordId,
     })),
   }));
-  const totalPosts = searchableBatches.reduce((total, { posts }) => total + posts.length, 0);
+  let showFavorites = false;
   let keyword = "";
   let matchingRecordIds = [];
 
-  function applySearch() {
-    const query = normalizeSearch(search.value);
-    if (query === keyword) return;
-    keyword = query;
+  function updateArchiveView() {
     matchingRecordIds = [];
+    let favoriteCount = 0;
+    let total = 0;
     let matches = 0;
     for (const { batch, posts } of searchableBatches) {
       let batchMatches = 0;
-      for (const { post, caption, selection, recordId } of posts) {
-        post.hidden = !caption.includes(keyword);
+      for (const { post, favoriteButton, caption, selection, recordId } of posts) {
+        const favorite = isArchiveFavorite(post.dataset.favoriteId);
+        favoriteButton.hidden = false;
+        favoriteButton.setAttribute("aria-pressed", String(favorite));
+        favoriteButton.textContent = favorite ? "取消收藏" : "收藏";
+        if (favorite) favoriteCount += 1;
+        if (favorite === showFavorites) total += 1;
+        post.hidden = favorite !== showFavorites || !caption.includes(keyword);
         if (post.hidden) {
           if (selection) selection.checked = false;
         } else {
@@ -363,15 +408,85 @@ const archiveSearchScript = `
           if (keyword && recordId) matchingRecordIds.push(recordId);
         }
       }
-      batch.hidden = batchMatches === 0;
+      batch.hidden = showFavorites || batchMatches === 0;
       matches += batchMatches;
     }
-    summary.textContent = keyword ? "匹配 " + matches + " / " + totalPosts + " 条" : fullSummary;
+    if (keyword) summary.textContent = "匹配 " + matches + " / " + total + " 条";
+    else if (showFavorites) summary.textContent = "收藏 " + total + " 条";
+    else summary.textContent = favoriteCount ? "显示 " + total + " 条采集消息" : fullSummary;
     searchEmpty.hidden = matches !== 0;
+    searchEmpty.textContent = keyword ? "没有匹配的消息。" : showFavorites ? "还没有收藏的消息。" : "没有可显示的采集消息。";
     if (searchDelete) searchDelete.hidden = matchingRecordIds.length === 0;
-    scrollTo(0, 0);
     if (typeof refreshBatchNavigation === "function") refreshBatchNavigation();
     if (typeof updateSelection === "function") updateSelection();
+  }
+
+  function restoreFavorite(post) {
+    const slot = favoriteSlots.get(post);
+    if (!slot) return;
+    slot.replaceWith(post);
+    favoriteSlots.delete(post);
+  }
+
+  function selectArchiveTab(tab) {
+    if (showFavorites === (tab === favoritesTab)) return;
+    showFavorites = tab === favoritesTab;
+    for (const tabButton of [batchesTab, favoritesTab]) {
+      tabButton.setAttribute("aria-selected", String(tabButton === tab));
+      tabButton.tabIndex = tabButton === tab ? 0 : -1;
+    }
+    if (showFavorites) {
+      for (const post of batchesPanel.querySelectorAll("article")) {
+        if (!isArchiveFavorite(post.dataset.favoriteId)) continue;
+        const slot = document.createComment("");
+        post.replaceWith(slot);
+        favoriteSlots.set(post, slot);
+        favoritesPanel.append(post);
+      }
+    } else {
+      for (const post of favoriteSlots.keys()) restoreFavorite(post);
+    }
+    archiveRoot.classList.toggle("show-favorites", showFavorites);
+    batchesPanel.hidden = showFavorites;
+    favoritesPanel.hidden = !showFavorites;
+    scrollTo(0, 0);
+    updateArchiveView();
+  }
+
+  archiveTabs.hidden = false;
+  batchesTab.addEventListener("click", () => selectArchiveTab(batchesTab));
+  favoritesTab.addEventListener("click", () => selectArchiveTab(favoritesTab));
+  archiveTabs.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const tab = event.key === "Home" || (event.key !== "End" && showFavorites) ? batchesTab : favoritesTab;
+    selectArchiveTab(tab);
+    tab.focus();
+  });
+  archiveRoot.addEventListener("click", (event) => {
+    const button = event.target.closest(".favorite-post");
+    if (!button) return;
+    const returnFocus = document.activeElement === button;
+    const post = button.closest("article");
+    const id = post.dataset.favoriteId;
+    if (isArchiveFavorite(id)) {
+      favoriteIds.delete(id);
+      restoreFavorite(post);
+    } else {
+      favoriteIds.add(id);
+    }
+    try { localStorage.setItem(favoriteKey, JSON.stringify([...favoriteIds])); }
+    catch { /* The current page still retains the favorite. */ }
+    if (returnFocus) (showFavorites ? favoritesTab : batchesTab).focus({ preventScroll: true });
+    updateArchiveView();
+  });
+
+  function applySearch() {
+    const query = normalizeSearch(search.value);
+    if (query === keyword) return;
+    keyword = query;
+    scrollTo(0, 0);
+    updateArchiveView();
   }
 
   search.parentElement.hidden = false;
@@ -383,7 +498,8 @@ const archiveSearchScript = `
     const count = matchingRecordIds.length;
     if (count) void deleteMessages(matchingRecordIds, "当前搜索匹配的 " + count + " 条消息");
   });
-  applySearch();
+  keyword = normalizeSearch(search.value);
+  updateArchiveView();
 `;
 
 const archiveSortScript = `
@@ -477,8 +593,10 @@ const archiveDeleteScript = `
     const button = event.target.closest(".delete-post, .delete-batch");
     if (!button || button.disabled) return;
     if (button.dataset.recordIds) {
-      const ids = button.dataset.recordIds.split(",");
-      void deleteMessages(ids, "第 " + button.dataset.batchNumber + " 批的全部 " + ids.length + " 条消息");
+      const allIds = button.dataset.recordIds.split(",");
+      const ids = allIds.filter((id) => !isArchiveFavorite(id));
+      const scope = ids.length === allIds.length ? "的全部 " : "中未收藏的 ";
+      void deleteMessages(ids, "第 " + button.dataset.batchNumber + " 批" + scope + ids.length + " 条消息");
     } else {
       void deleteMessages([button.dataset.recordId]);
     }
@@ -502,6 +620,7 @@ const imagePreviewScript = `
   const previewImage = imagePreview.querySelector("img");
   let previewPhotos = [];
   let previewIndex = 0;
+  let previewScroll = { x: 0, y: 0 };
   let lastPreviewWheel = -Infinity;
 
   function showPreviewPhoto(index) {
@@ -524,6 +643,7 @@ const imagePreviewScript = `
     if (index === -1) return;
     event.preventDefault();
     previewPhotos = photos;
+    previewScroll = { x: scrollX, y: scrollY };
     lastPreviewWheel = -Infinity;
     showPreviewPhoto(index);
     imagePreview.showModal();
@@ -550,6 +670,7 @@ const imagePreviewScript = `
     previewPhotos = [];
     document.removeEventListener("wheel", scrollPreview);
     document.documentElement.classList.remove("image-preview-open");
+    scrollTo(previewScroll.x, previewScroll.y);
     previewImage.removeAttribute("src");
     previewImage.style.removeProperty("--preview-aspect");
   });
@@ -573,6 +694,10 @@ export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", w
   <button class="delete-selected" type="button" disabled>删除所选</button>
   <button class="clear-selection" type="button" disabled>清空选择</button>
 </div>` : "";
+  const tabs = canSearch ? `<div class="archive-tabs" role="tablist" aria-label="归档消息" hidden>
+  <button id="archive-batches-tab" type="button" role="tab" aria-selected="true" aria-controls="archive-batches">采集批次</button>
+  <button id="archive-favorites-tab" type="button" role="tab" aria-selected="false" aria-controls="archive-favorites" tabindex="-1">收藏</button>
+</div>` : "";
   const searchControl = canSearch ? `<div class="archive-search" hidden>
   <label for="archive-search">搜索</label>
   <input id="archive-search" type="search" placeholder="输入消息关键词" autocomplete="off">
@@ -584,6 +709,7 @@ ${Object.entries(sortOrderLabels).map(([value, label]) =>
     `    <option value="${value}"${value === content.sortOrder ? " selected" : ""}>${label}</option>`).join("\n")}
   </select>
 </label>` : "";
+  const legacyFavorites = new Map<string, number>();
   const sections = content.sections.map(({ batch, posts }) => {
     const batchTitle = batch ? `<h2>第 ${batch.number} 批 · ${batch.imported ? "本地补录" : "新增"} ${batch.recordCount} 条</h2>` : "";
     const batchDelete = batch && !hasNavigation ? deleteBatchButton(batch.number, batch.recordIds, batch.recordCount) : "";
@@ -604,9 +730,17 @@ ${Object.entries(sortOrderLabels).map(([value, label]) =>
       const checkbox = canSelect && id
         ? `<label class="post-select"><input class="select-post" type="checkbox" value="${id}" aria-label="选择此条消息"></label>`
         : "";
-      const postHeader = id ? `<div class="post-header">${dateLine}<div class="post-actions">${checkbox}<button class="delete-post" type="button" data-record-id="${id}" aria-label="删除此条消息">删除</button></div></div>` : dateLine;
-      return `<article${canSort ? ` data-source-index="${sourceIndex}" data-published-at="${timestamp ?? ""}"` : ""}>
-${postHeader}
+      const postDelete = id ? `<button class="delete-post" type="button" data-record-id="${id}" aria-label="删除此条消息">删除</button>` : "";
+      let favoriteId = id;
+      if (!favoriteId) {
+        const key = createHash("sha256").update(JSON.stringify([text, timestamp, imageFiles])).digest("hex");
+        const occurrence = (legacyFavorites.get(key) ?? 0) + 1;
+        legacyFavorites.set(key, occurrence);
+        favoriteId = `legacy:${key}:${occurrence}`;
+      }
+      const favoriteButton = '<button class="favorite-post" type="button" aria-label="收藏消息" aria-pressed="false" hidden>收藏</button>';
+      return `<article${canSort ? ` data-source-index="${sourceIndex}" data-published-at="${timestamp ?? ""}"` : ""} data-favorite-id="${favoriteId}">
+<div class="post-header">${dateLine}<div class="post-actions">${favoriteButton}${checkbox}${postDelete}</div></div>
 ${[gallery, caption].filter(Boolean).join("\n")}
 </article>`;
     });
@@ -615,6 +749,7 @@ ${[gallery, caption].filter(Boolean).join("\n")}
   const summary = `<p class="archive-meta"${canSearch ? ' aria-live="polite"' : ""}>显示 ${content.exported} / ${content.recordCount} 条 · ${content.imageCount} 张图片</p>`;
   const navigation = hasNavigation ? `<nav class="batch-nav" aria-label="采集批次导航">
 <h1>${title}</h1>
+${tabs}
 ${searchControl}
 ${sortControl}
 ${deleteToolbar}
@@ -634,15 +769,21 @@ ${batches.map(({ number, finishedAt, recordIds, recordCount }) => {
 ${summary}
 </nav>` : "";
   const browserScript = (hasNavigation ? batchNavigationScript : "") + (canSort ? archiveSortScript : "")
-    + (hasDeleteButtons ? archiveDeleteScript : "") + (canSearch ? archiveSearchScript : "")
+    + (hasDeleteButtons ? archiveDeleteScript : "") + (canSearch ? archiveViewScript : "")
     + (hasImages ? imagePreviewScript : "");
   const scriptHash = browserScript ? createHash("sha256").update(browserScript).digest("base64") : "";
   const notice = content.incomplete ? '<p class="notice">归档含未完成的采集批次。</p>' : "";
   const archiveHeader = !hasNavigation || notice ? `<header class="archive-header">
 ${hasNavigation ? "" : `<h1>${title}</h1>\n${summary}`}
 ${notice}
-${hasNavigation ? "" : `${searchControl}\n${sortControl}\n${deleteToolbar}`}
+${hasNavigation ? "" : `${tabs}\n${searchControl}\n${sortControl}\n${deleteToolbar}`}
 </header>` : "";
+  const contentPanels = canSearch ? `<p class="empty" id="archive-search-empty" role="status" hidden>没有匹配的消息。</p>
+<div id="archive-batches" role="tabpanel" aria-labelledby="archive-batches-tab">
+${sections.join("\n")}
+</div>
+<div id="archive-favorites" role="tabpanel" aria-labelledby="archive-favorites-tab" hidden></div>`
+    : '<p class="empty">没有可显示的消息。</p>';
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -662,8 +803,7 @@ ${navigation}
 <div>
 ${archiveHeader}
 <main>
-${canSearch ? '<p class="empty" id="archive-search-empty" hidden>没有匹配的消息。</p>' : ""}
-${sections.join("\n") || '<p class="empty">没有可显示的消息。</p>'}
+${contentPanels}
 </main>
 </div>
 </div>
