@@ -90,7 +90,7 @@ function json(response: ServerResponse, status: number, data: object): void {
   reply(response, status, JSON.stringify(data), "application/json; charset=utf-8");
 }
 
-export async function startArchiveEditor(options: EditorOptions) {
+export async function startArchiveEditor(options: EditorOptions, port = 3333) {
   const token = randomBytes(32).toString("hex");
   type View = { html: string; assets: Map<string, Buffer> };
   let cached: { version: string; view: Promise<View> } | undefined;
@@ -165,7 +165,7 @@ export async function startArchiveEditor(options: EditorOptions) {
       }
     }
   });
-  server.listen(0, "127.0.0.1");
+  server.listen(port, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("无法确定本地归档管理地址。");
@@ -177,7 +177,7 @@ export async function editArchive(argv: string[]): Promise<void> {
   loadEnvironment();
   const options = readContentExportOptions("html", argv);
   if (options.help) {
-    console.log("npm run edit-archive -- [--input <JSON路径>] [--output <HTML路径>]\n启动本地归档管理页面。可使用 HTML 转换的显示选项。");
+    console.log("npm run edit-archive -- [--input <JSON路径>] [--output <HTML路径>]\n本地归档管理地址：http://127.0.0.1:3333/。可使用 HTML 转换的显示选项。");
     return;
   }
   await stat(options.input);

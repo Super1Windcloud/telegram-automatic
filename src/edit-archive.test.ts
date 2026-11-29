@@ -25,7 +25,7 @@ test("loopback editor authorizes single and bulk deletion, updates the static pa
       records: ["首批保留", "待删除内容", "后批保留"].map(record),
       batches: [{ number: 0, recordCount: 1 }, { recordCount: 1 }, { recordCount: 1 }],
     }));
-    editor = await startArchiveEditor(options);
+    editor = await startArchiveEditor(options, 0);
     assert.match(editor.url, /^http:\/\/127\.0\.0\.1:/);
     const initial = await fetch(editor.url).then((result) => result.text());
     assert.equal((initial.match(/class="delete-post"/g) ?? []).length, 3);
