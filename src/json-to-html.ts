@@ -74,6 +74,7 @@ const styles = `
     font: inherit;
   }
   :is(.archive-search input, .archive-sort select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .archive-search .delete-search-matches { justify-self: start; }
   .batch-nav-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .batch-nav-header h2 { margin: 0; font-size: 15px; }
   .batch-arrows:not([hidden]) { display: flex; gap: 4px; }
@@ -114,7 +115,7 @@ const styles = `
   .post-select input { margin: 0; accent-color: var(--accent); cursor: pointer; }
   .delete-toolbar { margin-top: 10px; }
   .batch-nav .delete-toolbar { margin: 0 0 8px; }
-  .delete-post, .delete-selected, .clear-selection, .delete-batch {
+  .delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches {
     flex: none;
     padding: 2px 8px;
     color: var(--muted);
@@ -125,9 +126,9 @@ const styles = `
     font-size: 12px;
     cursor: pointer;
   }
-  :is(.delete-post, .delete-selected, .clear-selection, .delete-batch):not(:disabled):hover { color: var(--text); background: var(--fill); }
-  :is(.delete-post, .delete-selected, .clear-selection, .delete-batch):focus-visible { outline: 2px solid var(--accent); }
-  :is(.delete-post, .delete-selected, .clear-selection, .delete-batch):disabled { opacity: .6; cursor: default; }
+  :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):not(:disabled):hover { color: var(--text); background: var(--fill); }
+  :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):focus-visible { outline: 2px solid var(--accent); }
+  :is(.delete-post, .delete-selected, .clear-selection, .delete-batch, .delete-search-matches):disabled { opacity: .6; cursor: default; }
   .photos { display: flex; flex-wrap: wrap; gap: 4px; }
   .photo {
     display: block;
@@ -174,6 +175,7 @@ const styles = `
       gap: 8px;
       margin: 0 0 4px;
     }
+    .batch-nav .archive-search { grid-template-columns: auto minmax(0, 1fr) auto; }
     .batch-nav .archive-meta {
       grid-column: 1 / -1;
       margin: 0;
@@ -254,6 +256,7 @@ const archiveSearchScript = `
   const summary = document.querySelector(".archive-meta");
   const fullSummary = summary.textContent;
   const searchEmpty = document.getElementById("archive-search-empty");
+  const searchDelete = document.querySelector(".delete-search-matches");
   const normalizeSearch = (text) => text.normalize("NFKC").toLowerCase().trim();
   const searchableBatches = [...document.querySelectorAll(".batch")].map((batch) => ({
     batch,
@@ -261,28 +264,36 @@ const archiveSearchScript = `
       post,
       caption: normalizeSearch(post.querySelector(".caption")?.textContent ?? ""),
       selection: post.querySelector(".select-post"),
+      recordId: post.querySelector(".delete-post")?.dataset.recordId,
     })),
   }));
   const totalPosts = searchableBatches.reduce((total, { posts }) => total + posts.length, 0);
   let keyword = "";
+  let matchingRecordIds = [];
 
   function applySearch() {
     const query = normalizeSearch(search.value);
     if (query === keyword) return;
     keyword = query;
+    matchingRecordIds = [];
     let matches = 0;
     for (const { batch, posts } of searchableBatches) {
       let batchMatches = 0;
-      for (const { post, caption, selection } of posts) {
+      for (const { post, caption, selection, recordId } of posts) {
         post.hidden = !caption.includes(keyword);
-        if (!post.hidden) batchMatches += 1;
-        else if (selection) selection.checked = false;
+        if (post.hidden) {
+          if (selection) selection.checked = false;
+        } else {
+          batchMatches += 1;
+          if (keyword && recordId) matchingRecordIds.push(recordId);
+        }
       }
       batch.hidden = batchMatches === 0;
       matches += batchMatches;
     }
     summary.textContent = keyword ? "匹配 " + matches + " / " + totalPosts + " 条" : fullSummary;
     searchEmpty.hidden = matches !== 0;
+    if (searchDelete) searchDelete.hidden = matchingRecordIds.length === 0;
     scrollTo(0, 0);
     if (typeof refreshBatchNavigation === "function") refreshBatchNavigation();
     if (typeof updateSelection === "function") updateSelection();
@@ -293,6 +304,10 @@ const archiveSearchScript = `
     if (!event.isComposing) applySearch();
   });
   search.addEventListener("compositionend", applySearch);
+  searchDelete?.addEventListener("click", () => {
+    const count = matchingRecordIds.length;
+    if (count) void deleteMessages(matchingRecordIds, searchDelete, "当前搜索匹配的 " + count + " 条消息");
+  });
   applySearch();
 `;
 
@@ -408,10 +423,10 @@ export function renderContentHtml(payload: unknown, imageUrlPrefix = "images", w
   <button class="delete-selected" type="button" disabled>删除所选</button>
   <button class="clear-selection" type="button" disabled>清空选择</button>
 </div>` : "";
-  const searchControl = canSearch ? `<label class="archive-search" hidden>
-  <span>搜索</span>
+  const searchControl = canSearch ? `<div class="archive-search" hidden>
+  <label for="archive-search">搜索</label>
   <input id="archive-search" type="search" placeholder="输入消息关键词" autocomplete="off">
-</label>` : "";
+${hasDeleteButtons ? '  <button class="delete-search-matches" type="button" hidden>删除全部匹配</button>\n' : ""}</div>` : "";
   const sortControl = canSort ? `<label class="archive-sort" hidden>
   <span>${content.hasBatches ? "批次内排序" : "排序"}</span>
   <select id="archive-sort">

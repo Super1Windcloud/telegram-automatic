@@ -31,6 +31,7 @@ test("loopback editor authorizes single and bulk deletion, updates the static pa
     assert.equal((initial.match(/class="delete-post"/g) ?? []).length, 3);
     assert.equal((initial.match(/class="select-post"/g) ?? []).length, 3);
     assert.match(initial, /class="delete-selected" type="button" disabled/);
+    assert.match(initial, /class="delete-search-matches" type="button" hidden>删除全部匹配/);
     const token = initial.match(/name="archive-edit-token" content="([^"]+)"/)?.[1];
     assert.ok(token);
     const origin = new URL(editor.url).origin;
@@ -54,6 +55,7 @@ test("loopback editor authorizes single and bulk deletion, updates the static pa
     const html = await readFile(options.output, "utf8");
     assert.doesNotMatch(html, /待删除内容|id="batch-1"|<meta name="archive-edit-token"/);
     assert.doesNotMatch(html, /class="select-post"/);
+    assert.match(html, /class="delete-search-matches" type="button" hidden>删除全部匹配/);
     assert.match(html, /id="batch-2"/);
     const updatedView = await fetch(editor.url).then((result) => result.text());
     assert.doesNotMatch(updatedView, /待删除内容/);
