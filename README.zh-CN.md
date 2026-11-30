@@ -31,6 +31,8 @@ npm run scan -- --limit 10
 
 原命令 `npm run scan-folder-weight` 现在是相同采集流程的兼容别名，不再自动分析。
 
+用 `npm run scan-incremental` 采集未读消息。每个频道的读取范围从 Telegram 最后一条已读消息之后开始，止于本轮启动时的最新消息。去重后的新增记录会追加到 JSON，扫描成功后刷新 HTML。`npm run scan-incremental -- --dry-run` 可以预览各频道的未读范围。已读状态由 `mark-read` 单独处理，补采已经标为已读的消息可用全量扫描。
+
 命令自动读取工作目录下的 `.env`，需要 Node.js 20.12 或更新版本。首次使用可从 `.env.example` 复制，已有 `.env` 时直接修改：
 
 ```dotenv

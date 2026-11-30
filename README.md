@@ -132,6 +132,8 @@ npm run scan -- --limit 10
 npm run scan -- --since 2026-11-01 --output weight-scan
 ```
 
+Use `npm run scan-incremental` to collect unread messages from the configured folder. Each channel is read from just after Telegram's last read message up to the latest message seen when the scan starts. New deduplicated records are appended to the JSON archive and HTML is refreshed after a successful scan. Use `npm run scan-incremental -- --dry-run` to preview the ranges. Read status is managed separately with `mark-read`; use a full scan to recover messages that were already marked as read.
+
 Scan settings use **CLI flags > shell environment > .env**, with safe technical defaults for optional settings. `TELEGRAM_SCAN_FOLDER` is required. Existing `TELEGRAM_SCAN_BELOW_JIN` and `TELEGRAM_SCAN_REQUEST_TIMEOUT_MS` values are reserved for a later, explicitly requested analysis stage and are ignored by `scan`; `--below` is rejected.
 
 | Environment variable | Example | Purpose |

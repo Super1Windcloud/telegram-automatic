@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message, TelegramClient } from "@mtcute/node";
 import type { CollectedDialog } from "./telegram.js";
-import { exportFolderContents, normalizedText, readExportOptions } from "./folder-scan.js";
+import { exportFolderContents, getUnreadScanRanges, normalizedText, readExportOptions } from "./folder-scan.js";
 
 function message(id: number, text: string, media: unknown = null, album: string | null = null): Message {
   return { id, text, media, groupedIdUnique: album, date: new Date("2026-11-15T00:00:00Z"), isService: false,
@@ -143,6 +143,67 @@ test("rescans skip legacy records and append only new batches without downloadin
     assert.equal((finalText.match(/    },\r?\n\r?\n    \{/g) ?? []).length, 2);
     assert.deepEqual(downloaded, ["old", "old-uncaptioned", "new", "new-uncaptioned"]);
     assert.deepEqual(await readdir(directory), ["result.json"]);
+  } finally { await clean(directory); }
+});
+
+test("an unread scan requests only the snapshot range and skips channels with no unread messages", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "telegram-unread-test-"));
+  const exportFile = join(directory, "result.json");
+  const options = { ...readExportOptions([], { TELEGRAM_SCAN_FOLDER: "test" }), exportFile };
+  const channels = [
+    { ...channel(1), dialog: { lastReadIngoing: 7, unreadCount: 3, raw: { topMessage: 10 } } },
+    { ...channel(2), dialog: { lastReadIngoing: 15, unreadCount: 0, raw: { topMessage: 20 }, isManuallyUnread: true } },
+    { ...channel(3), dialog: { lastReadIngoing: 30, unreadCount: 1, raw: { topMessage: 30 } } },
+  ] as unknown as CollectedDialog[];
+  const ranges = getUnreadScanRanges(channels);
+  assert.deepEqual([...ranges], [[1, { afterId: 7, throughId: 10, unreadCount: 3 }]]);
+  const requests: unknown[] = [];
+  const outgoing = { ...message(8, "自己发的消息"), isOutgoing: true } as Message;
+  const client = { iterHistory: (peer: { channelId: number }, params: unknown) => {
+    requests.push([peer.channelId, params]);
+    return history([message(11, "启动后才到达"), message(10, "未读新消息"), message(9, "旧归档重复"), outgoing,
+      message(7, "最后一条已读"), message(6, "更早的消息")]);
+  } } as unknown as TelegramClient;
+  try {
+    const initialClient = { iterHistory: () => history([message(5, "旧归档重复")]) } as unknown as TelegramClient;
+    await exportFolderContents(initialClient, [channel(1)], options);
+    assert.equal(await exportFolderContents(client, channels, options, ranges), true);
+    const result = JSON.parse(await readFile(exportFile, "utf8"));
+    assert.deepEqual(requests, [[1, { minId: 7, maxId: 11, offset: { id: 11, date: 0 } }]]);
+    assert.deepEqual(result.records.map((record: { text: string }) => record.text), ["旧归档重复", "未读新消息"]);
+    assert.equal(result.stats.channels, 1);
+    assert.equal(result.stats.messagesRead, 2);
+    assert.equal(result.stats.archivedPostsSkipped, 1);
+
+    assert.equal(await exportFolderContents(client, channels, { ...options, exportFile: join(directory, "empty.json") }, new Map()), false);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(await readdir(directory), ["result.json"]);
+  } finally { await clean(directory); }
+});
+
+test("an unread scan leaves the previous archive usable and retryable after an image download fails", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "telegram-unread-test-"));
+  const exportFile = join(directory, "result.json");
+  const options = { ...readExportOptions([], { TELEGRAM_SCAN_FOLDER: "test" }), exportFile };
+  const ranges = new Map([[1, { afterId: 5, throughId: 6, unreadCount: 1 }]]);
+  let fail = true;
+  const client = { iterHistory: () => history([message(6, "新图文", photo("new"))]),
+    downloadAsIterable: () => (async function* () {
+      if (fail) throw new Error("下载中断");
+      yield new Uint8Array([1, 2, 3]);
+    })() } as unknown as TelegramClient;
+  try {
+    const initialClient = { iterHistory: () => history([message(5, "旧记录")]) } as unknown as TelegramClient;
+    await exportFolderContents(initialClient, [channel(1)], options);
+    const before = await readFile(exportFile, "utf8");
+    await assert.rejects(exportFolderContents(client, [channel(1)], options, ranges), /原归档已保留.*下载中断/);
+    assert.equal(await readFile(exportFile, "utf8"), before);
+    assert.deepEqual(await readdir(directory), ["result.json"]);
+    fail = false;
+    await exportFolderContents(client, [channel(1)], options, ranges);
+    const result = JSON.parse(await readFile(exportFile, "utf8"));
+    assert.equal(result.records.length, 2);
+    assert.equal(result.records[1].images[0].base64, "AQID");
   } finally { await clean(directory); }
 });
 
