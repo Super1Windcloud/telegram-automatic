@@ -35,6 +35,10 @@ message-stats *args:
 json-to-html *args:
     @{{ npm_args }} npm run json-to-html -- {{ forward_args }}
 
+# Start the local archive editor at http://127.0.0.1:3333/.
+server *args:
+    @{{ npm_args }} npm run edit-archive -- {{ forward_args }}
+
 # Convert the local JSON archive to Markdown.
 json-to-markdown *args:
     @{{ npm_args }} npm run json-to-markdown -- {{ forward_args }}
